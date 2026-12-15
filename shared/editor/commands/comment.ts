@@ -1,6 +1,7 @@
 import type { Attrs } from "prosemirror-model";
-import type { Command } from "prosemirror-state";
+import type { Command, Selection } from "prosemirror-state";
 import { NodeSelection, TextSelection } from "prosemirror-state";
+import { CellSelection } from "prosemirror-tables";
 import { v4 as uuidv4 } from "uuid";
 import { ProsemirrorHelper } from "../../utils/ProsemirrorHelper";
 import { isMarkActive } from "../queries/isMarkActive";
@@ -68,7 +69,7 @@ export const addDraftCommentAnchor =
       from = selection.from;
       to = selection.from + selection.node.nodeSize;
       isNode = true;
-    } else if (selection instanceof TextSelection && !selection.empty) {
+    } else if (isRangeSelection(selection)) {
       if (
         isMarkActive(
           state.schema.marks.comment,
@@ -123,6 +124,10 @@ export const addDraftCommentAnchor =
     return true;
   };
 
+const isRangeSelection = (selection: Selection) =>
+  (selection instanceof TextSelection || selection instanceof CellSelection) &&
+  !selection.empty;
+
 const addCommentNodeSelection =
   (attrs: Attrs): Command =>
   (state, dispatch) => {
@@ -150,10 +155,7 @@ const addCommentNodeSelection =
 const addCommentTextSelection =
   (attrs: Attrs): Command =>
   (state, dispatch) => {
-    if (!(state.selection instanceof TextSelection)) {
-      return false;
-    }
-    if (state.selection.empty) {
+    if (!isRangeSelection(state.selection)) {
       return false;
     }
 

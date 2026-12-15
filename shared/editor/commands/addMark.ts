@@ -9,12 +9,11 @@ import type { Command } from "prosemirror-state";
 export const addMark =
   (type: MarkType, attrs?: Attrs | null): Command =>
   (state, dispatch) => {
-    dispatch?.(
-      state.tr.addMark(
-        state.selection.from,
-        state.selection.to,
-        type.create(attrs)
-      )
+    const mark = type.create(attrs);
+    const { tr } = state;
+    state.selection.ranges.forEach(({ $from, $to }) =>
+      tr.addMark($from.pos, $to.pos, mark)
     );
+    dispatch?.(tr);
     return true;
   };
