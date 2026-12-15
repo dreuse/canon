@@ -48,6 +48,7 @@ const cardHeights = new Map<string, number>();
 const anchorTops = new Map<string, number>();
 const anchorElements: HTMLElement[] = [];
 let installEditor: (editor: Editor) => void = () => {};
+let setFocusedCommentId: (id: string | null) => void = () => {};
 let initializeEditor: (initialized: boolean) => void = () => {};
 let editorDom: HTMLElement;
 let frameCallbacks: FrameRequestCallback[] = [];
@@ -111,6 +112,7 @@ function seedStores() {
 function addAnchor(threadId: string, top: number) {
   const anchor = document.createElement("span");
   anchor.id = `comment-${threadId}`;
+  anchor.scrollIntoView = vi.fn();
   anchor.getBoundingClientRect = () => {
     anchorReads += 1;
     return { top: anchorTops.get(threadId) ?? 0 } as DOMRect;
@@ -149,8 +151,10 @@ function stubOffsetHeight() {
 }
 
 const Probe = function Probe() {
-  const { setEditor, setEditorInitialized } = useDocumentContext();
+  const context = useDocumentContext();
+  const { setEditor, setEditorInitialized } = context;
   installEditor = setEditor;
+  setFocusedCommentId = context.setFocusedCommentId;
   initializeEditor = setEditorInitialized;
   return null;
 };
@@ -385,6 +389,21 @@ describe("CommentsMargin placement", () => {
 
     expect(topOf(form as HTMLElement)).toBe(SCROLLED_DISTANCE + CARDS_MIN_TOP);
     expect(visibleCardsOverlap()).toBe(false);
+  });
+
+  it("hides the new comment form while a new thread is focused", async () => {
+    await renderMargin();
+    await act(async () => {
+      runInAction(() => {
+        const thread = stores.comments.get(THREAD_IDS[0]);
+        if (thread) {
+          thread.isNew = true;
+        }
+      });
+      setFocusedCommentId(THREAD_IDS[0]);
+    });
+
+    expect(document.querySelector(FORM_SELECTOR)).toBeNull();
   });
 
   it("R35 does not touch a card removed before the next observer report", async () => {

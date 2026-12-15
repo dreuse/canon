@@ -432,18 +432,21 @@ export const CommentsMargin = observer(function CommentsMargin({
             />
           </Card>
         ))}
-        {can.comment && isEditorInitialized && !showResolved && (
-          <FormCard ref={formRef} data-margin-form {...cardMotion}>
-            <CommentForm
-              draft={draft}
-              onSaveDraft={onSaveDraft}
-              documentId={document.id}
-              placeholder={`${t("Add a comment")}…`}
-              autoFocus={false}
-              standalone
-            />
-          </FormCard>
-        )}
+        {can.comment &&
+          isEditorInitialized &&
+          !showResolved &&
+          !focusedComment?.isNew && (
+            <FormCard ref={formRef} data-margin-form {...cardMotion}>
+              <CommentForm
+                draft={draft}
+                onSaveDraft={onSaveDraft}
+                documentId={document.id}
+                placeholder={`${t("Add a comment")}…`}
+                autoFocus={false}
+                standalone
+              />
+            </FormCard>
+          )}
         {(showResolved || resolvedCount > 0) && (
           <LinkRow ref={linkRef} {...cardMotion}>
             {showResolved ? (

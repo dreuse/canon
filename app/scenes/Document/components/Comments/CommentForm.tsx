@@ -307,7 +307,7 @@ function CommentForm({
     (ref: SharedEditor | null) => {
       if (autoFocus && ref && !hasFocusedOnMount.current) {
         if (!draft) {
-          ref.focusAtStart();
+          requestAnimationFrame(ref.focusAtStart);
         }
         hasFocusedOnMount.current = true;
       }
