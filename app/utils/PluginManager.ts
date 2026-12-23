@@ -82,7 +82,7 @@ type PluginValueMap = {
     /** The integration service that this provider handles. */
     service: IntegrationService;
     /** Whether the URL points at lines of code the provider can fetch. */
-    matches: (url: URL) => boolean;
+    matches: (url: URL, integration: Integration) => boolean;
     /** Fetches the lines of code the URL points at. */
     fetch: (url: string) => Promise<{ language: string; code: string }>;
   };
@@ -91,6 +91,11 @@ type PluginValueMap = {
     id: string;
     /** The component that renders the embed. */
     component: FunctionComponent<EmbedProps>;
+    /**
+     * Whether the URL belongs to a connected integration. Only needed when the
+     * host is not known in advance, such as for a self-hosted service.
+     */
+    matches?: (url: URL, integration: Integration) => boolean;
   };
 };
 

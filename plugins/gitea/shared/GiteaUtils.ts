@@ -1,3 +1,4 @@
+import { type LineRange, parseLineRange } from "@shared/editor/lib/code";
 import env from "@shared/env";
 import { integrationSettingsPath } from "@shared/utils/routeHelpers";
 import { MentionType, UnfurlResourceType } from "@shared/types";
@@ -8,6 +9,40 @@ export type OAuthState = {
   teamId: string;
   nonce: string;
 };
+
+/** The type of a commit parsed from a URL. */
+export const COMMIT_RESOURCE = "commit";
+
+/** The type of a repository parsed from a URL. */
+export const REPO_RESOURCE = "repo";
+
+/** The scope that allows comments on issues and pull requests. */
+export const COMMENT_SCOPE = "write:issue";
+
+/** The most organizations, and the most repositories, to choose from. */
+export const MAX_BOT_CHOICES = 200;
+
+/** The page that creates a token, on instances that have one. */
+export const TOKEN_PAGE_PATH = "/user/settings/applications/tokens/new";
+
+/** The page that lists the tokens of an account. */
+const APPLICATIONS_PATH = "/user/settings/applications";
+
+/** A file in a repository, or its README when there is no path. */
+export interface FileLocation {
+  owner: string;
+  repo: string;
+  ref?: string;
+  path?: string;
+}
+
+/** A range of lines in a file of a repository. */
+export interface CodePermalink extends LineRange {
+  owner: string;
+  repo: string;
+  ref: string;
+  path: string;
+}
 
 /** A resource parsed from a Gitea URL. */
 export type GiteaResource =
@@ -21,9 +56,22 @@ export type GiteaResource =
   | {
       owner: string;
       repo: string;
-      type: UnfurlResourceType.Project;
+      type: typeof COMMIT_RESOURCE;
+      sha: string;
+      url: string;
+    }
+  | {
+      owner: string;
+      repo: string;
+      type: typeof REPO_RESOURCE;
       url: string;
     };
+
+/** The kinds of ref that a link to a file can point at. */
+const REF_TYPES = new Set(["branch", "tag", "commit"]);
+
+/** Path segments that would resolve to another API path. */
+const UNSAFE_SEGMENTS = new Set(["", ".", ".."]);
 
 export class GiteaUtils {
   /** Fallback color for labels returned without color details. */
@@ -34,7 +82,18 @@ export class GiteaUtils {
     "read:user",
     "read:organization",
     "read:repository",
-    "read:issue",
+    COMMENT_SCOPE,
+  ];
+
+  /** The scopes of the token that a connected account uses. */
+  public static tokenScopes = ["read:user", "read:repository", COMMENT_SCOPE];
+
+  /** The scopes of the administrator token that sets up a bot account. */
+  public static setupScopes = [
+    "write:admin",
+    "write:organization",
+    "write:repository",
+    "read:user",
   ];
 
   /** Top-level paths that Gitea reserves, which are never an owner. */
@@ -79,6 +138,47 @@ export class GiteaUtils {
    */
   public static getApiUrl(baseUrl: string): string {
     return `${baseUrl}/api/v1`;
+  }
+
+  /**
+   * Completes the address of an instance the way people type it.
+   *
+   * @param input - the address, with or without a protocol.
+   * @returns the URL without a trailing slash.
+   */
+  public static normalizeInstanceUrl(input: string): string {
+    const address = input.trim().replace(/\/+$/, "");
+    return /^https?:\/\//i.test(address) ? address : `https://${address}`;
+  }
+
+  /**
+   * Gets the page of an instance where a person creates an access token.
+   *
+   * @param baseUrl - the URL of the Gitea instance.
+   * @param options.name - the name to give the token.
+   * @param options.scopes - the scopes to select.
+   * @param options.hasTokenLinks - whether the instance can fill in the token
+   * from a link.
+   * @returns the URL of the page.
+   */
+  public static tokenPageUrl(
+    baseUrl: string,
+    {
+      name,
+      scopes,
+      hasTokenLinks,
+    }: { name: string; scopes: string[]; hasTokenLinks: boolean }
+  ): string {
+    if (!hasTokenLinks) {
+      return `${baseUrl}${APPLICATIONS_PATH}`;
+    }
+
+    const params = new URLSearchParams([
+      ["name", name],
+      ["resource", "all"],
+      ...scopes.map((scope) => ["scope", scope]),
+    ]);
+    return `${baseUrl}${TOKEN_PAGE_PATH}?${params.toString()}`;
   }
 
   /**
@@ -205,7 +305,13 @@ export class GiteaUtils {
 
     // Repository URL, e.g. /owner/repo
     if (parts.length === 2) {
-      return { owner, repo, type: UnfurlResourceType.Project, url };
+      return { owner, repo, type: REPO_RESOURCE, url };
+    }
+
+    if (segment === "commit") {
+      return resourceId
+        ? { owner, repo, type: COMMIT_RESOURCE, sha: resourceId, url }
+        : undefined;
     }
 
     // e.g. /owner/repo/issues/123 or /owner/repo/pulls/123
@@ -224,6 +330,77 @@ export class GiteaUtils {
   }
 
   /**
+   * Parses a link to an issue or pull request.
+   *
+   * @param url - the URL to parse.
+   * @param baseUrl - the URL of the Gitea instance, which may include a path.
+   * @returns the issue or pull request identifiers, or undefined for any other
+   * link.
+   */
+  public static parseIssueOrPR(url: string, baseUrl: string) {
+    const resource = this.parseUrl(url, baseUrl);
+    return resource && "id" in resource ? resource : undefined;
+  }
+
+  /**
+   * Parses a link to a file, or to a repository root, which stands for its
+   * README.
+   *
+   * @param url - the URL to parse.
+   * @param baseUrl - the URL of the Gitea instance, which may include a path.
+   * @returns the file location, without a path for a repository root, or
+   * undefined for any other link.
+   */
+  public static parseFileUrl(
+    url: URL,
+    baseUrl: string
+  ): FileLocation | undefined {
+    const parts = this.pathParts(url, baseUrl);
+    if (!parts || parts.length < 2 || this.systemPaths.has(parts[0])) {
+      return;
+    }
+
+    const [owner, repo, view, refType, ref, ...segments] = parts;
+    if (parts.length === 2) {
+      return { owner, repo };
+    }
+
+    if (view !== "src" || !REF_TYPES.has(refType) || !segments.length) {
+      return;
+    }
+
+    try {
+      const path = segments.map(decodeURIComponent).join("/");
+      return path.split("/").some((segment) => UNSAFE_SEGMENTS.has(segment))
+        ? undefined
+        : { owner, repo, ref: decodeURIComponent(ref), path };
+    } catch {
+      return;
+    }
+  }
+
+  /**
+   * Parses a link to a line range in a file.
+   *
+   * @param url - the URL to parse.
+   * @param baseUrl - the URL of the Gitea instance, which may include a path.
+   * @returns the file location and line range, or undefined for any other link.
+   */
+  public static parseCodePermalink(
+    url: URL,
+    baseUrl: string
+  ): CodePermalink | undefined {
+    const file = this.parseFileUrl(url, baseUrl);
+    const lines = parseLineRange(url.hash);
+    if (!file?.ref || !file.path || !lines) {
+      return;
+    }
+
+    const { owner, repo, ref, path } = file;
+    return { owner, repo, ref, path, ...lines };
+  }
+
+  /**
    * Determines the type of mention a Gitea URL represents.
    *
    * @param url - the URL to evaluate.
@@ -239,8 +416,9 @@ export class GiteaUtils {
         return MentionType.PullRequest;
       case UnfurlResourceType.Issue:
         return MentionType.Issue;
-      case UnfurlResourceType.Project:
-        return MentionType.Project;
+      case COMMIT_RESOURCE:
+      case REPO_RESOURCE:
+        return MentionType.URL;
       default:
         return undefined;
     }
@@ -249,7 +427,7 @@ export class GiteaUtils {
   /**
    * Returns the color associated with a given status.
    *
-   * @param status - the status of the resource.
+   * @param status - the status of the resource, or of the checks on a commit.
    * @param isDraft - whether the resource is a draft pull request.
    * @returns the color associated with the status.
    */
@@ -261,42 +439,13 @@ export class GiteaUtils {
       open: isDraft ? "#848d97" : "#21ba45",
       closed: "#db2828",
       merged: "#a333c8",
+      success: "#21ba45",
+      pending: "#f8ae1a",
+      warning: "#f8ae1a",
+      failure: "#db2828",
+      error: "#db2828",
     };
     return statusColors[status] ?? "#848d97";
-  }
-
-  /**
-   * Returns a deterministic color for a Gitea repository based on its ID.
-   *
-   * @param repositoryId - the numeric repository ID.
-   * @returns a hex color string.
-   */
-  public static getColorForRepository(repositoryId: number): string {
-    const palette = [
-      "#e05842",
-      "#a972cc",
-      "#5b6abf",
-      "#3e8fda",
-      "#42a68c",
-      "#e67e3c",
-      "#7e7e7e",
-    ];
-    return palette[repositoryId % palette.length];
-  }
-
-  /**
-   * Returns the color associated with a given visibility level.
-   *
-   * @param visibility - the visibility level of the repository.
-   * @returns the color associated with the visibility level.
-   */
-  public static getColorForVisibility(visibility: string): string {
-    const visibilityColors: Record<string, string> = {
-      public: "#21ba45",
-      internal: "#f8ae1a",
-      private: "#848d97",
-    };
-    return visibilityColors[visibility] ?? "#848d97";
   }
 
   /**

@@ -1,7 +1,7 @@
 {
   "id": "gitea",
-  "name": "Gitea",
+  "name": "Forgejo / Gitea",
   "priority": 12,
-  "description": "Adds a Gitea integration for link unfurling.",
+  "description": "Adds a Forgejo and Gitea integration for link unfurling, file embeds and back-links.",
   "after": "gitlab"
 }

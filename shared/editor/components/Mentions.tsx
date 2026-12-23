@@ -455,7 +455,11 @@ export const MentionIssue = observer((props: IssuePrProps) => {
 });
 
 type ProjectProps = ComponentProps & {
-  onChangeUnfurl: (unfurl: UnfurlResponse[UnfurlResourceType.Project]) => void;
+  onChangeUnfurl: (
+    unfurl:
+      | UnfurlResponse[UnfurlResourceType.Project]
+      | UnfurlResponse[UnfurlResourceType.URL]
+  ) => void;
 };
 
 export const MentionProject = observer((props: ProjectProps) => {
@@ -507,6 +511,10 @@ export const MentionProject = observer((props: ProjectProps) => {
     ) : (
       <MentionError className={className} />
     );
+  }
+
+  if (unfurl.type === UnfurlResourceType.URL) {
+    return <MentionURL {...props} />;
   }
 
   const project = unfurl as UnfurlResponse[UnfurlResourceType.Project];

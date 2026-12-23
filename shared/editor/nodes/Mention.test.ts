@@ -606,17 +606,22 @@ describe("Mention markdown round trip", () => {
 });
 
 describe("Mention unfurl storage", () => {
-  it("does not store card statuses in the document", () => {
-    const href = "https://github.com/acme/app";
+  const href = "https://github.com/acme/app";
+  const unfurl = {
+    type: UnfurlResourceType.URL as const,
+    url: href,
+    title: "acme/app",
+    description: "The app",
+    thumbnailUrl: "",
+    faviconUrl: "",
+  };
+
+  const applyUnfurl = (
+    attrs: Record<string, unknown>,
+    data: Parameters<ReturnType<Mention["handleChangeUnfurl"]>>[0]
+  ) => {
     let state = createEditorState(
-      docWithMention({
-        id,
-        modelId,
-        type: MentionType.URL,
-        display: MentionDisplay.Card,
-        label: "acme/app",
-        href,
-      })
+      docWithMention({ id, modelId, label: "acme/app", href, ...attrs })
     );
     const view = {
       get state() {
@@ -627,20 +632,35 @@ describe("Mention unfurl storage", () => {
       },
     };
     const mention = Object.assign(new Mention(), { editor: { view } });
-    const unfurl = {
-      type: UnfurlResourceType.URL as const,
-      url: href,
-      title: "acme/app",
-      description: "The app",
-      thumbnailUrl: "",
-      faviconUrl: "",
-    };
-
     mention.handleChangeUnfurl({
       node: state.doc.nodeAt(1)!,
       getPos: () => 1,
-    })({ ...unfurl, statuses: [{ label: "CI", value: "success" }] });
+    })(data);
+    return state.doc.nodeAt(1)?.attrs;
+  };
 
-    expect(state.doc.nodeAt(1)?.attrs.unfurl).toEqual(unfurl);
+  it("does not store card statuses in the document", () => {
+    const attrs = applyUnfurl(
+      { type: MentionType.URL, display: MentionDisplay.Card },
+      { ...unfurl, statuses: [{ label: "CI", value: "success" }] }
+    );
+
+    expect(attrs?.unfurl).toEqual(unfurl);
+  });
+
+  it("turns a project mention into a link when it unfurls as one", () => {
+    const attrs = applyUnfurl({ type: MentionType.Project }, unfurl);
+
+    expect(attrs).toMatchObject({
+      type: MentionType.URL,
+      label: "acme/app",
+      unfurl,
+    });
+  });
+
+  it("keeps the type of an issue mention that unfurls as a link", () => {
+    const attrs = applyUnfurl({ type: MentionType.Issue }, unfurl);
+
+    expect(attrs?.type).toBe(MentionType.Issue);
   });
 });

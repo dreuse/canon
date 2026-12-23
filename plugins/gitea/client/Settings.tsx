@@ -19,6 +19,7 @@ import Time from "~/components/Time";
 import env from "~/env";
 import useQuery from "~/hooks/useQuery";
 import useStores from "~/hooks/useStores";
+import config from "../plugin.json";
 import GiteaIcon from "./components/Icon";
 import { GiteaConnectButton } from "./components/GiteaButton";
 
@@ -41,14 +42,14 @@ function Gitea() {
     .filter((integration) => integration.settings.gitea?.installation);
 
   return (
-    <IntegrationScene title="Gitea" icon={<GiteaIcon />}>
-      <SettingsTitle title="Gitea" />
+    <IntegrationScene title={config.name} icon={<GiteaIcon />}>
+      <SettingsTitle title={config.name} />
 
       {error && (
         <Notice>
           {error === "access_denied" ? (
             <Trans>
-              You need to accept the permissions in Gitea to connect{" "}
+              You need to accept the permissions on your instance to connect{" "}
               {{ appName }} to your workspace. Try again?
             </Trans>
           ) : (
@@ -61,8 +62,10 @@ function Gitea() {
       )}
       <Text as="p">
         <Trans>
-          Enable previews of Gitea issues, pull requests, and repositories in
-          documents by connecting a Gitea or Forgejo instance to {{ appName }}.
+          Connect a Forgejo or Gitea instance to {{ appName }} to preview its
+          issues, pull requests, commits and repositories in documents, and to
+          embed its files. Issues and pull requests in private repositories get
+          a comment when a document mentions them.
         </Trans>
       </Text>
 
@@ -114,7 +117,7 @@ function Gitea() {
                       <ConnectedButton
                         onClick={integration.delete}
                         confirmationMessage={t(
-                          "Disconnecting will prevent previewing links from Gitea in documents. Are you sure?"
+                          "Disconnecting will prevent previewing links from this instance in documents. Are you sure?"
                         )}
                       />
                     }

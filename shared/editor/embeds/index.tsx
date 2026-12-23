@@ -1,4 +1,4 @@
-import { BrowserIcon } from "outline-icons";
+import { BrowserIcon, CodeIcon } from "outline-icons";
 import * as React from "react";
 import styled from "styled-components";
 import type { Primitive } from "utility-types";
@@ -73,6 +73,11 @@ export class EmbedDescriptor {
   /** A regex that will be used to match the embed from a URL. */
   regexMatch?: RegExp[];
   /**
+   * Matches the embed from a URL when no regex does. It is set at runtime for
+   * services whose host is only known from a connected integration.
+   */
+  matchUrl?: (url: string) => boolean;
+  /**
    * A function that will be used to transform the URL. The resulting string is passed as the src
    * to the iframe. You can perform any transformations you want here, including changing the domain
    *
@@ -134,9 +139,11 @@ export class EmbedDescriptor {
       }
     }
 
-    return false;
+    return (this.matchUrl?.(url) && url.match(ANY_URL)) || false;
   }
 }
+
+const ANY_URL = /^.*$/;
 
 const embeds: EmbedDescriptor[] = [
   new EmbedDescriptor({
@@ -306,6 +313,16 @@ const embeds: EmbedDescriptor[] = [
     regexMatch: [new RegExp("^https://framer.cloud/(.*)$")],
     transformMatch: (matches) => matches[0],
     icon: <Img src="/images/framer.png" alt="Framer" $invertable />,
+  }),
+  new EmbedDescriptor({
+    id: "gitea-file",
+    name: IntegrationService.Gitea,
+    title: "Forgejo / Gitea file",
+    keywords: "code readme markdown repository",
+    defaultHidden: true,
+    matchOnInput: false,
+    withCard: true,
+    icon: <CodeIcon />,
   }),
   new EmbedDescriptor({
     id: "github-gist",

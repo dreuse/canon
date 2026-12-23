@@ -32,15 +32,9 @@ export class GiteaIssueProvider extends BaseIssueProvider {
     }
 
     try {
-      const { authentication } = integration;
-      const accessToken = await authentication.refreshTokenIfNeeded(
-        async (refreshToken: string) =>
-          Gitea.refreshToken({
-            baseUrl,
-            refreshToken,
-            clientId: authentication.clientId,
-            clientSecret: authentication.clientSecret,
-          })
+      const accessToken = await Gitea.getAccessToken(
+        baseUrl,
+        integration.authentication
       );
       const repositories = await Gitea.getRepositories({
         baseUrl,

@@ -10,10 +10,10 @@ import { Hook, PluginManager } from "~/utils/PluginManager";
  * the URL.
  */
 export const getCodeSnippetProvider = (url: URL, integrations: Integration[]) =>
-  PluginManager.getHooks(Hook.CodeSnippetProvider).find(
-    (hook) =>
-      hook.value.matches(url) &&
-      integrations.some(
-        (integration) => integration.service === hook.value.service
-      )
+  PluginManager.getHooks(Hook.CodeSnippetProvider).find((hook) =>
+    integrations.some(
+      (integration) =>
+        integration.service === hook.value.service &&
+        hook.value.matches(url, integration)
+    )
   )?.value;

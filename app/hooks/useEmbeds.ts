@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 import { toError } from "@shared/utils/error";
 import embeds from "@shared/editor/embeds";
 import { IntegrationType, TeamPreference } from "@shared/types";
+import { isUrl } from "@shared/utils/urls";
 import type Integration from "~/models/Integration";
 import Logger from "~/utils/Logger";
 import { Hook, PluginManager } from "~/utils/PluginManager";
@@ -54,11 +55,19 @@ export default function useEmbeds(loadIfMissing = false) {
             ?.value.url(integration.settings);
         }
 
-        const component = PluginManager.getHooks(Hook.EmbedComponent).find(
+        const plugin = PluginManager.getHooks(Hook.EmbedComponent).find(
           (hook) => hook.value.id === e.id
-        )?.value.component;
-        if (component) {
+        )?.value;
+        if (plugin) {
+          const { component, matches } = plugin;
+          const connected = integrations.orderedData.filter(
+            (i) => i.service === e.name
+          );
           e.component = component;
+          e.matchUrl =
+            matches &&
+            ((href) =>
+              isUrl(href) && connected.some((i) => matches(new URL(href), i)));
         }
 
         e.disabled = disabledEmbeds.includes(e.id);

@@ -1,4 +1,5 @@
 import { addHours } from "date-fns";
+import { http, HttpResponse } from "msw";
 import {
   IntegrationService,
   IntegrationType,
@@ -6,6 +7,7 @@ import {
 } from "@shared/types";
 import { Integration, IntegrationAuthentication } from "@server/models";
 import { buildUser } from "@server/test/factories";
+import { server } from "@server/test/msw";
 import { GiteaIssueProvider } from "./GiteaIssueProvider";
 import { Gitea } from "./gitea";
 
@@ -112,6 +114,7 @@ describe("Gitea.unfurl", () => {
       merged: true,
       draft: false,
       user: author,
+      labels: [{ name: "bug", color: "e11d21" }],
       created_at: "2026-01-01T00:00:00Z",
     });
 
@@ -124,43 +127,7 @@ describe("Gitea.unfurl", () => {
       type: UnfurlResourceType.PR,
       id: "#3",
       state: { name: "merged", draft: false },
-    });
-  });
-
-  it("should unfurl a repository with issue progress", async () => {
-    const user = await buildUser();
-    await buildGiteaIntegration({
-      teamId: user.teamId,
-      userId: user.id,
-      url: "https://gitea.example.com",
-    });
-    vi.spyOn(Gitea, "getRepository").mockResolvedValue({
-      repository: {
-        id: 5,
-        name: "repo",
-        full_name: "owner/repo",
-        description: "A repository",
-        html_url: "https://gitea.example.com/owner/repo",
-        private: true,
-        owner: author,
-        topics: ["docs"],
-        open_issues_count: 1,
-        created_at: "2026-01-01T00:00:00Z",
-      },
-      closedIssues: 3,
-    });
-
-    const result = await Gitea.unfurl(
-      "https://gitea.example.com/owner/repo",
-      user
-    );
-
-    expect(result).toMatchObject({
-      type: UnfurlResourceType.Project,
-      name: "repo",
-      progress: 0.75,
-      state: { type: "private" },
-      labels: [{ name: "docs" }],
+      labels: [{ name: "bug", color: "#e11d21" }],
     });
   });
 
@@ -257,6 +224,174 @@ describe("Gitea.unfurl", () => {
     );
 
     expect(result).toEqual({ error: "Not found" });
+  });
+});
+
+describe("Gitea link cards", () => {
+  const baseUrl = "https://gitea.example.com";
+  const api = `${baseUrl}/api/v1/repos/acme/app`;
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+
+  const repository = {
+    id: 5,
+    name: "app",
+    full_name: "acme/app",
+    description: "The app",
+    html_url: `${baseUrl}/acme/app`,
+    avatar_url: "",
+    private: true,
+    owner: { ...author, avatar_url: "https://a.test/acme.png" },
+    default_branch: "release/1",
+    open_pr_counter: 4,
+  };
+
+  async function unfurl(url: string) {
+    const user = await buildUser();
+    await buildGiteaIntegration({
+      teamId: user.teamId,
+      userId: user.id,
+      url: baseUrl,
+    });
+    return Gitea.unfurl(url, user);
+  }
+
+  const respondWith = (path: string, body: object, status = 200) =>
+    http.get(`${api}${path}`, ({ request }) =>
+      request.headers.get("authorization") === "Bearer token"
+        ? HttpResponse.json(body, { status })
+        : new HttpResponse(null, { status: 401 })
+    );
+
+  it("should unfurl a commit as a link", async () => {
+    server.use(
+      respondWith("/git/commits/0123456", {
+        sha,
+        html_url: `${baseUrl}/acme/app/commit/${sha}`,
+        commit: {
+          message: "Fix login\n\nLonger body\n",
+          author: { name: "Octo Cat", date: "2026-01-02T03:04:05Z" },
+        },
+        author,
+      })
+    );
+
+    expect(await unfurl(`${baseUrl}/acme/app/commit/0123456`)).toEqual({
+      type: UnfurlResourceType.URL,
+      url: `${baseUrl}/acme/app/commit/${sha}`,
+      title: "Fix login",
+      description: "0123456 · octo · 2026-01-02",
+      thumbnailUrl: author.avatar_url,
+      faviconUrl: `${baseUrl}/assets/img/favicon.svg`,
+    });
+  });
+
+  it("should unfurl a commit by an author without an account", async () => {
+    server.use(
+      respondWith("/git/commits/0123456", {
+        sha,
+        html_url: `${baseUrl}/acme/app/commit/${sha}`,
+        commit: {
+          message: "Fix login",
+          author: { name: "Octo Cat", date: "2026-01-02T03:04:05Z" },
+        },
+        author: null,
+      })
+    );
+
+    expect(await unfurl(`${baseUrl}/acme/app/commit/0123456`)).toMatchObject({
+      description: "0123456 · Octo Cat · 2026-01-02",
+      thumbnailUrl: "",
+    });
+  });
+
+  it("should unfurl a repository with its current status", async () => {
+    server.use(
+      respondWith("", repository),
+      respondWith("/branches/release%2F1", {
+        commit: {
+          id: sha,
+          message: "Fix login\n\nBody",
+          timestamp: "2026-01-02T00:00:00Z",
+        },
+      }),
+      respondWith("/commits/release%2F1/status", {
+        state: "success",
+        sha,
+        total_count: 3,
+      }),
+      respondWith("/releases/latest", {
+        tag_name: "v1.2.0",
+        html_url: `${baseUrl}/acme/app/releases/tag/v1.2.0`,
+        published_at: "2026-01-01T00:00:00Z",
+      })
+    );
+
+    expect(await unfurl(`${baseUrl}/acme/app`)).toEqual({
+      type: UnfurlResourceType.URL,
+      url: `${baseUrl}/acme/app`,
+      title: "acme/app",
+      description: "The app",
+      thumbnailUrl: "https://a.test/acme.png",
+      faviconUrl: `${baseUrl}/assets/img/favicon.svg`,
+      statuses: [
+        {
+          label: "Checks",
+          value: "success",
+          color: expect.any(String),
+          url: `${baseUrl}/acme/app/commit/${sha}`,
+        },
+        {
+          label: "Release",
+          value: "v1.2.0",
+          url: `${baseUrl}/acme/app/releases/tag/v1.2.0`,
+          timestamp: "2026-01-01T00:00:00Z",
+        },
+        {
+          label: "Open pull requests",
+          value: "4",
+          url: `${baseUrl}/acme/app/pulls`,
+        },
+        {
+          label: "Last commit",
+          value: "Fix login",
+          url: `${baseUrl}/acme/app/commit/${sha}`,
+          timestamp: "2026-01-02T00:00:00Z",
+        },
+      ],
+    });
+  });
+
+  it("should keep the card when the details are unavailable", async () => {
+    server.use(
+      respondWith("", { ...repository, description: "" }),
+      respondWith("/branches/release%2F1", {}, 404),
+      respondWith("/commits/release%2F1/status", {}, 500),
+      respondWith("/releases/latest", {}, 404)
+    );
+
+    const result = await unfurl(`${baseUrl}/acme/app`);
+
+    expect(result).toMatchObject({
+      title: "acme/app",
+      statuses: [{ label: "Open pull requests", value: "4" }],
+    });
+  });
+
+  it("should leave out checks for a commit without any", async () => {
+    server.use(
+      respondWith("", repository),
+      respondWith("/branches/release%2F1", {}, 404),
+      respondWith("/commits/release%2F1/status", {
+        state: "",
+        sha: "",
+        total_count: 0,
+      }),
+      respondWith("/releases/latest", {}, 404)
+    );
+
+    expect(await unfurl(`${baseUrl}/acme/app`)).toMatchObject({
+      statuses: [{ label: "Open pull requests" }],
+    });
   });
 });
 

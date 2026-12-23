@@ -5,6 +5,8 @@ import config from "../plugin.json";
 import { GiteaIssueProvider } from "./GiteaIssueProvider";
 import router from "./api/gitea";
 import { Gitea } from "./gitea";
+import GiteaBacklinkProcessor from "./processors/GiteaBacklinkProcessor";
+import GiteaBacklinkTask from "./tasks/GiteaBacklinkTask";
 
 PluginManager.add([
   {
@@ -15,6 +17,14 @@ PluginManager.add([
     ...config,
     type: Hook.API,
     value: router,
+  },
+  {
+    type: Hook.Task,
+    value: GiteaBacklinkTask,
+  },
+  {
+    type: Hook.Processor,
+    value: GiteaBacklinkProcessor,
   },
   {
     type: Hook.IssueProvider,

@@ -39,3 +39,24 @@ describe("getSpecificEmbed", () => {
     ).toBeUndefined();
   });
 });
+
+describe("EmbedDescriptor.matchUrl", () => {
+  const url = "https://git.example.com/acme/app";
+  const giteaFile = embeds.find((embed) => embed.id === "gitea-file");
+
+  afterEach(() => {
+    if (giteaFile) {
+      giteaFile.matchUrl = undefined;
+    }
+  });
+
+  it("should match links to a connected instance before the generic embed", () => {
+    expect(getMatchingEmbed(embeds, url)?.embed.id).toBe("embed");
+
+    giteaFile!.matchUrl = (href) => href === url;
+
+    expect(getMatchingEmbed(embeds, url)?.embed.id).toBe("gitea-file");
+    expect(getSpecificEmbed(embeds, url)?.id).toBe("gitea-file");
+    expect(getMatchingEmbed(embeds, `${url}/other`)?.embed.id).toBe("embed");
+  });
+});

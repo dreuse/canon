@@ -46,6 +46,14 @@ export class NodeViewRenderer<T extends object> implements PortalRenderer {
     }
   }
 
+  /**
+   * Renders the component again when something outside its props has changed.
+   */
+  @action
+  public refresh() {
+    this.props = { ...this.props };
+  }
+
   @action
   public setProp<K extends keyof T>(key: K, value: T[K]) {
     this.props[key] = value;

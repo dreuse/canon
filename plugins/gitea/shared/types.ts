@@ -10,4 +10,8 @@ declare module "@shared/types" {
   }
 }
 
-export {};
+/** The organizations and repositories that a bot can be given access to. */
+export interface GiteaBotAccess {
+  organizations: string[];
+  repositories: string[];
+}

@@ -88,6 +88,11 @@ function useItems({
       return;
     }
 
+    if (!embed.transformMatch) {
+      setEmbedCheck({ loading: false, embeddable: true });
+      return;
+    }
+
     let cancelled = false;
     setEmbedCheck({ loading: true });
 

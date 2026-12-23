@@ -12,7 +12,7 @@ export function GiteaConnectButton(props: Props<"button">) {
 
   const handleClick = () => {
     dialogs.openModal({
-      title: t("Connect Gitea"),
+      title: t("Connect Forgejo or Gitea"),
       content: <GiteaConnectDialog />,
     });
   };

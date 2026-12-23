@@ -360,6 +360,10 @@ export class Editor extends React.PureComponent<
       );
     }
 
+    if (this.props.embeds !== prevProps.embeds) {
+      this.refreshEmbeds();
+    }
+
     if (this.props.scrollTo && this.props.scrollTo !== prevProps.scrollTo) {
       void this.scrollToAnchor(this.props.scrollTo);
     }
@@ -737,6 +741,18 @@ export class Editor extends React.PureComponent<
       view.setProp("isEditable", true)
     );
     this.forceUpdate();
+  }
+
+  /**
+   * Render embeds again. Their node views are cached, and which embed a link
+   * matches can change once integrations load.
+   */
+  private refreshEmbeds() {
+    for (const view of this.nodeRenderers) {
+      if (view.props.node.type.name === "embed") {
+        view.refresh();
+      }
+    }
   }
 
   /**

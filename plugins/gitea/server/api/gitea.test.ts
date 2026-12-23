@@ -1,7 +1,15 @@
+import { http, HttpResponse } from "msw";
 import { IntegrationService, IntegrationType } from "@shared/types";
 import type { User } from "@server/models";
 import { Integration, IntegrationAuthentication } from "@server/models";
-import { buildAdmin, buildUser, buildViewer } from "@server/test/factories";
+import {
+  buildAdmin,
+  buildGuestUser,
+  buildIntegration,
+  buildUser,
+  buildViewer,
+} from "@server/test/factories";
+import { server as giteaApi } from "@server/test/msw";
 import { getTestServer } from "@server/test/support";
 import { Gitea } from "../gitea";
 
@@ -95,6 +103,7 @@ describe("#gitea.connect", () => {
     expect(redirectUrl.origin).toEqual(giteaUrl);
     expect(redirectUrl.pathname).toEqual("/login/oauth/authorize");
     expect(redirectUrl.searchParams.get("client_id")).toEqual("id");
+    expect(redirectUrl.searchParams.get("scope")).toContain("write:issue");
 
     const integration = await Integration.findOne({
       where: { service: IntegrationService.Gitea, teamId: user.teamId },
@@ -304,5 +313,246 @@ describe("#gitea.callback", () => {
     });
     expect(integration?.authentication.token).toEqual("access");
     expect(integration?.authentication.refreshToken).toEqual("refresh");
+  });
+});
+
+describe("repository files", () => {
+  const instance = "https://git.example.com";
+  const api = `${instance}/api/v1/repos/acme/app`;
+
+  async function buildConnectedUser(build = buildUser) {
+    const user = await build();
+    const integration = await buildIntegration({
+      userId: user.id,
+      teamId: user.teamId,
+      service: IntegrationService.Gitea,
+      type: IntegrationType.Embed,
+      settings: {
+        gitea: {
+          url: instance,
+          installation: {
+            id: 1,
+            account: { id: 1, name: "canon-bot", avatarUrl: "" },
+          },
+        },
+      },
+    });
+    await IntegrationAuthentication.update(
+      { token: "token" },
+      { where: { id: integration.authenticationId } }
+    );
+    return user;
+  }
+
+  const file = (path: string, text: string) => ({
+    type: "file",
+    encoding: "base64",
+    path,
+    html_url: `${instance}/acme/app/src/branch/main/${path}`,
+    content: Buffer.from(text).toString("base64"),
+  });
+
+  describe("#gitea.content", () => {
+    const content = (user: User, url: string) =>
+      server.post("/api/gitea.content", user, { body: { url } });
+
+    it("should return a file on the ref in the link", async () => {
+      const user = await buildConnectedUser();
+      giteaApi.use(
+        http.get(`${api}/contents/docs/my%20guide.md`, ({ request }) =>
+          new URL(request.url).searchParams.get("ref") === "feature/x"
+            ? HttpResponse.json(file("docs/my guide.md", "# Guide é"))
+            : new HttpResponse(null, { status: 404 })
+        )
+      );
+
+      const res = await content(
+        user,
+        `${instance}/acme/app/src/branch/feature%2Fx/docs/my%20guide.md`
+      );
+
+      expect(res.status).toEqual(200);
+      expect((await res.json()).data).toEqual({
+        path: "docs/my guide.md",
+        language: "markdown",
+        content: "# Guide é",
+        url: `${instance}/acme/app/src/branch/main/docs/my guide.md`,
+      });
+    });
+
+    it("should return the README of a repository", async () => {
+      const user = await buildConnectedUser();
+      giteaApi.use(
+        http.get(api, () =>
+          HttpResponse.json({
+            id: 1,
+            name: "app",
+            full_name: "acme/app",
+            html_url: `${instance}/acme/app`,
+            default_branch: "main",
+            owner: { id: 1, login: "acme", avatar_url: "" },
+          })
+        ),
+        http.get(`${api}/git/trees/main`, () =>
+          HttpResponse.json({
+            tree: [
+              { path: "readme", type: "tree" },
+              { path: "README.txt", type: "blob" },
+              { path: "ReadMe.md", type: "blob" },
+            ],
+          })
+        ),
+        http.get(`${api}/contents/ReadMe.md`, () =>
+          HttpResponse.json(file("ReadMe.md", "# App"))
+        )
+      );
+
+      const res = await content(user, `${instance}/acme/app`);
+
+      expect(res.status).toEqual(200);
+      expect((await res.json()).data).toMatchObject({
+        path: "ReadMe.md",
+        content: "# App",
+      });
+    });
+
+    it("should serve repeated requests from the cache", async () => {
+      const user = await buildConnectedUser();
+      let requests = 0;
+      giteaApi.use(
+        http.get(`${api}/contents/a.ts`, () => {
+          requests++;
+          return HttpResponse.json(file("a.ts", "a()"));
+        })
+      );
+      const url = `${instance}/acme/app/src/branch/main/a.ts#${user.teamId}`;
+
+      await content(user, url);
+      await content(user, url);
+
+      expect(requests).toEqual(1);
+    });
+
+    it("should reject a file that is too large without reading it all", async () => {
+      const user = await buildConnectedUser();
+      giteaApi.use(
+        http.get(`${api}/contents/big.txt`, () =>
+          HttpResponse.json(file("big.txt", "x".repeat(2_000_000)))
+        )
+      );
+
+      const res = await content(
+        user,
+        `${instance}/acme/app/src/branch/main/big.txt`
+      );
+
+      expect(res.status).toEqual(400);
+      expect((await res.json()).message).toContain("too large");
+    });
+
+    it("should reject a directory", async () => {
+      const user = await buildConnectedUser();
+      giteaApi.use(
+        http.get(`${api}/contents/src`, () =>
+          HttpResponse.json([{ type: "file", path: "src/a.ts" }])
+        )
+      );
+
+      const res = await content(
+        user,
+        `${instance}/acme/app/src/branch/main/src`
+      );
+
+      expect(res.status).toEqual(400);
+    });
+
+    it("should report a file that does not exist", async () => {
+      const user = await buildConnectedUser();
+      giteaApi.use(
+        http.get(
+          `${api}/contents/nope.ts`,
+          () => new HttpResponse(null, { status: 404 })
+        )
+      );
+
+      const res = await content(
+        user,
+        `${instance}/acme/app/src/branch/main/nope.ts`
+      );
+
+      expect(res.status).toEqual(404);
+    });
+
+    it("should reject links outside the team's instances", async () => {
+      const user = await buildConnectedUser();
+      const stranger = await buildUser();
+      const url = `${instance}/acme/app/src/branch/main/a.ts`;
+
+      expect((await content(stranger, url)).status).toEqual(404);
+      for (const other of [
+        "https://other.example.com/acme/app",
+        `${instance}/acme/app/issues/1`,
+        `${instance}/acme/app/src/branch/main/..%2F..%2F..%2Fuser`,
+      ]) {
+        expect((await content(user, other)).status).toEqual(404);
+      }
+    });
+
+    it("should reject guests and anonymous requests", async () => {
+      const guest = await buildConnectedUser(buildGuestUser);
+      const url = `${instance}/acme/app/src/branch/main/a.ts`;
+
+      expect((await content(guest, url)).status).toEqual(403);
+      const res = await server.post("/api/gitea.content", { body: { url } });
+      expect(res.status).toEqual(401);
+    });
+  });
+
+  describe("#gitea.snippet", () => {
+    const permalink = (range: string) =>
+      `${instance}/acme/app/src/commit/abc123/src/index.ts#${range}`;
+    const snippet = (user: User, url: string) =>
+      server.post("/api/gitea.snippet", user, { body: { url } });
+
+    beforeEach(() => {
+      giteaApi.use(
+        http.get(`${api}/contents/src/index.ts`, ({ request }) =>
+          new URL(request.url).searchParams.get("ref") === "abc123"
+            ? HttpResponse.json(file("src/index.ts", "one\ntwo\nthree\nfour"))
+            : new HttpResponse(null, { status: 404 })
+        )
+      );
+    });
+
+    it("should return the selected lines and language", async () => {
+      const user = await buildConnectedUser();
+
+      const res = await snippet(user, permalink("L2-L3"));
+
+      expect(res.status).toEqual(200);
+      expect((await res.json()).data).toEqual({
+        language: "typescript",
+        code: "two\nthree",
+      });
+    });
+
+    it("should reject a range that is too long or outside the file", async () => {
+      const user = await buildConnectedUser();
+
+      expect((await snippet(user, permalink("L1-L201"))).status).toEqual(400);
+      expect((await snippet(user, permalink("L9"))).status).toEqual(400);
+    });
+
+    it("should reject links without lines", async () => {
+      const user = await buildConnectedUser();
+
+      expect((await snippet(user, permalink("readme"))).status).toEqual(404);
+    });
+
+    it("should reject guests", async () => {
+      const guest = await buildConnectedUser(buildGuestUser);
+
+      expect((await snippet(guest, permalink("L1"))).status).toEqual(403);
+    });
   });
 });

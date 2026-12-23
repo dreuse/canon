@@ -622,11 +622,13 @@ export default class Mention extends Node {
       // unfurled, so narrow a generic URL mention to the type it turned out to
       // be – an issue, pull request or project.
       // Cards keep the generic URL type so their display survives the unfurl.
-      if (
+      const isInlineLink =
         node.attrs.type === MentionType.URL &&
-        node.attrs.display !== MentionDisplay.Card &&
-        unfurledType !== node.attrs.type
-      ) {
+        node.attrs.display !== MentionDisplay.Card;
+      const isProjectNowLink =
+        node.attrs.type === MentionType.Project &&
+        unfurledType === MentionType.URL;
+      if (isInlineLink || isProjectNowLink) {
         overrides.type = unfurledType;
       }
 
