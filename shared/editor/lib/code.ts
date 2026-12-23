@@ -395,6 +395,64 @@ export const getLanguageForFilename = (path: string) => {
   );
 };
 
+/**
+ * Parses the fragment that code hosts use to link to lines of a file.
+ *
+ * @param hash the URL hash, such as "#L5" or "#L5-L9".
+ * @returns the first and last line, or undefined when it is not a line range.
+ */
+export const parseLineRange = (hash: string): LineRange | undefined => {
+  const lines = LINE_RANGE_REGEX.exec(hash);
+  if (!lines) {
+    return undefined;
+  }
+
+  const startLine = Number(lines[1]);
+  const endLine = lines[2] ? Number(lines[2]) : startLine;
+  return endLine < startLine ? undefined : { startLine, endLine };
+};
+
+/**
+ * Builds the Markdown shown for a repository file. Markdown files are used
+ * as they are, and code is wrapped in a fence longer than any backtick run
+ * inside it.
+ *
+ * @param file the code language and text of the file.
+ * @param range the lines to keep, when only part of the file is shown.
+ * @returns the Markdown for the file.
+ */
+export const fileMarkdown = (
+  file: { language: string; content: string },
+  range?: LineRange
+) => {
+  if (file.language === MARKDOWN_LANGUAGE && !range) {
+    return file.content;
+  }
+
+  const code = range
+    ? file.content
+        .split(/\r?\n/)
+        .slice(range.startLine - 1, range.endLine)
+        .join("\n")
+    : file.content;
+  const longestRun = Math.max(
+    0,
+    ...(code.match(BACKTICK_RUNS) ?? []).map((run) => run.length)
+  );
+  const fence = "`".repeat(Math.max(MIN_FENCE_LENGTH, longestRun + 1));
+  return `${fence}${file.language}\n${code}\n${fence}`;
+};
+
+/** An inclusive range of lines in a file, counted from 1. */
+export interface LineRange {
+  startLine: number;
+  endLine: number;
+}
+
+const LINE_RANGE_REGEX = /^#L([1-9]\d*)(?:C\d+)?(?:-L([1-9]\d*)(?:C\d+)?)?$/;
+const MARKDOWN_LANGUAGE = "markdown";
+const MIN_FENCE_LENGTH = 3;
+const BACKTICK_RUNS = /`+/g;
 const PLAIN_TEXT_LANGUAGE = "none";
 
 const languageByFilename = new Map([

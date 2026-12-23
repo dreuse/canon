@@ -221,38 +221,3 @@ describe("GitHubUtils.authUrl", () => {
     expect(url.searchParams.get("client_id")).toBe("Iv1.abc");
   });
 });
-
-describe("GitHubUtils.fileMarkdown", () => {
-  it("should return markdown files unchanged", () => {
-    expect(
-      GitHubUtils.fileMarkdown({ language: "markdown", content: "# App" })
-    ).toEqual("# App");
-  });
-
-  it("should fence code with its language", () => {
-    expect(
-      GitHubUtils.fileMarkdown({ language: "typescript", content: "a()" })
-    ).toEqual("```typescript\na()\n```");
-  });
-
-  it("should use a fence longer than any backtick run in the code", () => {
-    expect(
-      GitHubUtils.fileMarkdown(
-        { language: "markdown", content: "````\nx" },
-        {
-          startLine: 1,
-          endLine: 2,
-        }
-      )
-    ).toEqual("`````markdown\n````\nx\n`````");
-  });
-
-  it("should keep only the lines in the range", () => {
-    expect(
-      GitHubUtils.fileMarkdown(
-        { language: "typescript", content: "one\ntwo\nthree" },
-        { startLine: 2, endLine: 3 }
-      )
-    ).toEqual("```typescript\ntwo\nthree\n```");
-  });
-});

@@ -1,4 +1,5 @@
 import queryString from "query-string";
+import { type LineRange, parseLineRange } from "@shared/editor/lib/code";
 import env from "@shared/env";
 import { MentionType } from "@shared/types";
 import { integrationSettingsPath } from "@shared/utils/routeHelpers";
@@ -15,13 +16,11 @@ export interface GitHubAppIdentity {
   clientId: string;
 }
 
-export interface CodePermalink {
+export interface CodePermalink extends LineRange {
   owner: string;
   repo: string;
   ref: string;
   path: string;
-  startLine: number;
-  endLine: number;
 }
 
 export interface FileLocation {
@@ -31,7 +30,6 @@ export interface FileLocation {
   path?: string;
 }
 
-const LINE_RANGE_REGEX = /^#L([1-9]\d*)(?:C\d+)?(?:-L([1-9]\d*)(?:C\d+)?)?$/;
 const GITHUB_URL = "https://github.com";
 const APP_NAME_MAX_LENGTH = 34;
 const APP_PERMISSIONS = {
@@ -75,9 +73,6 @@ const STATUS_OUTCOMES: Record<string, keyof typeof STATUS_COLORS> = {
   requested: "pending",
 };
 const APP_EVENTS = ["repository"];
-const MARKDOWN_LANGUAGE = "markdown";
-const MIN_FENCE_LENGTH = 3;
-const BACKTICK_RUNS = /`+/g;
 
 export class GitHubUtils {
   static get url() {
@@ -204,7 +199,7 @@ export class GitHubUtils {
    */
   public static parseCodePermalink(url: URL): CodePermalink | undefined {
     const [, owner, repo, type, ref, ...segments] = url.pathname.split("/");
-    const lines = LINE_RANGE_REGEX.exec(url.hash);
+    const lines = parseLineRange(url.hash);
 
     if (
       url.hostname !== "github.com" ||
@@ -216,16 +211,9 @@ export class GitHubUtils {
       return undefined;
     }
 
-    const startLine = Number(lines[1]);
-    const endLine = lines[2] ? Number(lines[2]) : startLine;
-
-    if (endLine < startLine) {
-      return undefined;
-    }
-
     try {
       const path = segments.map(decodeURIComponent).join("/");
-      return { owner, repo, ref, path, startLine, endLine };
+      return { owner, repo, ref, path, ...lines };
     } catch {
       return undefined;
     }
@@ -267,37 +255,6 @@ export class GitHubUtils {
     } catch {
       return undefined;
     }
-  }
-
-  /**
-   * Builds the Markdown shown for a repository file. Markdown files are used
-   * as they are, and code is wrapped in a fence longer than any backtick run
-   * inside it.
-   *
-   * @param file the code language and text of the file.
-   * @param range the lines to keep, when only part of the file is shown.
-   * @returns the Markdown for the file.
-   */
-  public static fileMarkdown(
-    file: { language: string; content: string },
-    range?: Pick<CodePermalink, "startLine" | "endLine">
-  ) {
-    if (file.language === MARKDOWN_LANGUAGE && !range) {
-      return file.content;
-    }
-
-    const code = range
-      ? file.content
-          .split(/\r?\n/)
-          .slice(range.startLine - 1, range.endLine)
-          .join("\n")
-      : file.content;
-    const longestRun = Math.max(
-      0,
-      ...(code.match(BACKTICK_RUNS) ?? []).map((run) => run.length)
-    );
-    const fence = "`".repeat(Math.max(MIN_FENCE_LENGTH, longestRun + 1));
-    return `${fence}${file.language}\n${code}\n${fence}`;
   }
 
   /**

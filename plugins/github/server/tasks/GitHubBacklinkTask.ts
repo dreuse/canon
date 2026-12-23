@@ -1,9 +1,9 @@
 import { RequestError } from "octokit";
-import { MARKDOWN_LABEL_UNSAFE_REGEX } from "@shared/editor/nodes/Mention";
 import { UnfurlResourceType } from "@shared/types";
 import Logger from "@server/logging/Logger";
-import { Document, IntegrationAuthentication, Team } from "@server/models";
+import { Document, IntegrationAuthentication } from "@server/models";
 import { BaseTask } from "@server/queues/tasks/base/BaseTask";
+import { backlinkComment, backlinkMarker } from "@server/utils/backlinkComment";
 import { GitHub } from "../github";
 
 type Props = {
@@ -16,7 +16,6 @@ const WRITE_SCOPES = {
   [UnfurlResourceType.PR]: "pull_requests:write",
 };
 const SKIPPED_STATUSES = [403, 404];
-const MARKER_PREFIX = "canon-document";
 
 export default class GitHubBacklinkTask extends BaseTask<Props> {
   public async perform({ documentId, url }: Props): Promise<void> {
@@ -48,7 +47,7 @@ export default class GitHubBacklinkTask extends BaseTask<Props> {
         return;
       }
 
-      const marker = `<!-- ${MARKER_PREFIX}:${document.id} -->`;
+      const marker = backlinkMarker(document);
       for await (const { data: comments } of client.requestIssueComments(
         resource
       )) {
@@ -61,16 +60,9 @@ export default class GitHubBacklinkTask extends BaseTask<Props> {
         }
       }
 
-      const team = await Team.findByPk(document.teamId, {
-        rejectOnEmpty: true,
-      });
-      const title = document.displayTitle.replace(
-        MARKDOWN_LABEL_UNSAFE_REGEX,
-        "\\$&"
-      );
       await client.createIssueComment(
         resource,
-        `Mentioned in [${title}](${team.url}${document.url})\n\n${marker}`
+        await backlinkComment(document)
       );
     } catch (err) {
       if (

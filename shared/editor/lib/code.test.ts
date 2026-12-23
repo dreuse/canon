@@ -8,6 +8,8 @@ import {
   getRecentlyUsedCodeLanguage,
   getFrequentCodeLanguages,
   getLanguageForFilename,
+  fileMarkdown,
+  parseLineRange,
 } from "./code";
 
 describe("getRefractorLangForLanguage", () => {
@@ -109,5 +111,54 @@ describe("getLanguageForFilename", () => {
     expect(getLanguageForFilename("notes.unknown")).toBe("none");
     expect(getLanguageForFilename("LICENSE")).toBe("none");
     expect(getLanguageForFilename("a.constructor")).toBe("none");
+  });
+});
+
+describe("parseLineRange", () => {
+  it("should parse a line and a range of lines", () => {
+    expect(parseLineRange("#L5")).toEqual({ startLine: 5, endLine: 5 });
+    expect(parseLineRange("#L5-L7")).toEqual({ startLine: 5, endLine: 7 });
+    expect(parseLineRange("#L5C2-L7C9")).toEqual({ startLine: 5, endLine: 7 });
+  });
+
+  it("should reject anything else", () => {
+    for (const hash of ["", "#L0", "#L9-L3", "#readme", "#issuecomment-1"]) {
+      expect(parseLineRange(hash)).toBeUndefined();
+    }
+  });
+});
+
+describe("fileMarkdown", () => {
+  it("should return markdown files unchanged", () => {
+    expect(fileMarkdown({ language: "markdown", content: "# App" })).toEqual(
+      "# App"
+    );
+  });
+
+  it("should fence code with its language", () => {
+    expect(fileMarkdown({ language: "typescript", content: "a()" })).toEqual(
+      "```typescript\na()\n```"
+    );
+  });
+
+  it("should use a fence longer than any backtick run in the code", () => {
+    expect(
+      fileMarkdown(
+        { language: "markdown", content: "````\nx" },
+        {
+          startLine: 1,
+          endLine: 2,
+        }
+      )
+    ).toEqual("`````markdown\n````\nx\n`````");
+  });
+
+  it("should keep only the lines in the range", () => {
+    expect(
+      fileMarkdown(
+        { language: "typescript", content: "one\ntwo\nthree" },
+        { startLine: 2, endLine: 3 }
+      )
+    ).toEqual("```typescript\ntwo\nthree\n```");
   });
 });
