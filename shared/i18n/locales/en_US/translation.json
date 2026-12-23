@@ -1995,6 +1995,7 @@
   "Use an OAuth application": "Use an OAuth application",
   "Connect your Forgejo or Gitea instance to preview issues, pull requests, commits and repositories, and to embed code inside documents.": "Connect your Forgejo or Gitea instance to preview issues, pull requests, commits and repositories, and to embed code inside documents.",
   "You need to accept the permissions on your instance to connect {{appName}} to your workspace. Try again?": "You need to accept the permissions on your instance to connect {{appName}} to your workspace. Try again?",
+  "This account is an administrator, so members could embed any file on the instance. Connect an account with less access.": "This account is an administrator, so members could embed any file on the instance. Connect an account with less access.",
   "Something went wrong while authenticating your request. Please try again.": "Something went wrong while authenticating your request. Please try again.",
   "Connect a Forgejo or Gitea instance to {{appName}} to preview its issues, pull requests, commits and repositories in documents, and to embed its files. Issues and pull requests in private repositories get a comment when a document mentions them.": "Connect a Forgejo or Gitea instance to {{appName}} to preview its issues, pull requests, commits and repositories in documents, and to embed its files. Issues and pull requests in private repositories get a comment when a document mentions them.",
   "Enabled by {{integrationCreatedBy}}": "Enabled by {{integrationCreatedBy}}",

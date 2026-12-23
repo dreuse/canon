@@ -52,6 +52,11 @@ function Gitea() {
               You need to accept the permissions on your instance to connect{" "}
               {{ appName }} to your workspace. Try again?
             </Trans>
+          ) : error === "administrator" ? (
+            <Trans>
+              This account is an administrator, so members could embed any file
+              on the instance. Connect an account with less access.
+            </Trans>
           ) : (
             <Trans>
               Something went wrong while authenticating your request. Please try

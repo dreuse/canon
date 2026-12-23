@@ -409,6 +409,21 @@ describe("#gitea.createBot", () => {
     expect(await findIntegrations(user)).toHaveLength(0);
   });
 
+  it("should not trust an account that someone else registered for the workspace", async () => {
+    const user = await buildAdmin();
+    const account = {
+      login: "canon-bot",
+      email: `canon-bot@${user.teamId}.invalid`,
+    };
+    const state = fakeForgejo({ accounts: [account] });
+    const res = await createBot(user);
+    expect(res.status).toEqual(400);
+    expect((await res.json()).message).toContain("already exists");
+    expect(state.accounts).toEqual([account]);
+    expect(state.members).toEqual([]);
+    expect(await findIntegrations(user)).toHaveLength(0);
+  });
+
   it("should explain that a name cannot be used", async () => {
     fakeForgejo();
     const res = await createBot(await buildAdmin(), { username: "reserved" });

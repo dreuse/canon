@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { chunk } from "es-toolkit";
 import z from "zod";
 import { toError } from "@shared/utils/error";
@@ -37,6 +37,7 @@ const MAX_WATCHED_PAGES = 20;
 const CONCURRENT_REQUESTS = 10;
 const TOKEN_HINT_LENGTH = 8;
 const PASSWORD_BYTES = 24;
+const EMAIL_SIGNATURE_LENGTH = 32;
 
 /** Satisfies instances that ask for every kind of character. */
 const PASSWORD_SUFFIX = "aA1!";
@@ -149,14 +150,14 @@ export class GiteaBot {
 
   /**
    * Creates the account, or gives it a new password if an earlier setup created
-   * it. The email address, which cannot receive mail, tells the two apart from
-   * an account of someone else.
+   * it. The email address, which cannot receive mail and only this server can
+   * work out, tells the two apart from an account of someone else.
    *
    * @param username - the name of the bot.
    * @returns the credentials of the account.
    */
   private async ensureAccount(username: string): Promise<Credentials> {
-    const email = `${username}@${this.teamId}.invalid`.toLowerCase();
+    const email = this.signedEmail(username);
     const password = `${randomBytes(PASSWORD_BYTES).toString("base64url")}${PASSWORD_SUFFIX}`;
     const existing = await this.findAccount(username);
 
@@ -182,6 +183,16 @@ export class GiteaBot {
       },
     });
     return { username: existing.login, password };
+  }
+
+  private signedEmail(username: string) {
+    const signature = createHmac("sha256", env.SECRET_KEY)
+      .update(
+        `gitea-bot:${this.teamId}:${this.instance.baseUrl}:${username.toLowerCase()}`
+      )
+      .digest("hex")
+      .slice(0, EMAIL_SIGNATURE_LENGTH);
+    return `${signature}@${this.teamId}.invalid`.toLowerCase();
   }
 
   private async findAccount(username: string) {

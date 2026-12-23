@@ -256,6 +256,32 @@ describe("#gitea.callback", () => {
     expect(res.headers.get("location")).toContain("error=unauthenticated");
   });
 
+  it("should reject an administrator, who can read every repository", async () => {
+    const user = await buildAdmin();
+    const state = await connect(user);
+    vi.spyOn(Gitea, "oauthAccess").mockResolvedValue({
+      access_token: "access",
+      refresh_token: "refresh",
+      token_type: "bearer",
+      expires_in: 3600,
+    });
+    vi.spyOn(Gitea, "getCurrentUser").mockResolvedValue({
+      id: 1,
+      login: "root",
+      is_admin: true,
+      avatar_url: "https://93.184.215.14/avatar.png",
+    });
+
+    const res = await callback(user, state);
+    expect(res.status).toEqual(302);
+    expect(res.headers.get("location")).toContain("error=administrator");
+
+    const authentication = await IntegrationAuthentication.findOne({
+      where: { service: IntegrationService.Gitea, teamId: user.teamId },
+    });
+    expect(authentication?.token).toEqual("");
+  });
+
   it("should complete the pending connection", async () => {
     const user = await buildAdmin();
     const connectRes = await server.post("/api/gitea.connect", user, {

@@ -405,6 +405,10 @@ router.get(
         baseUrl,
         accessToken: oauth.access_token,
       });
+      if (userInfo.is_admin) {
+        ctx.redirect(GiteaUtils.errorUrl("administrator"));
+        return;
+      }
 
       await pendingAuth.update(
         {
