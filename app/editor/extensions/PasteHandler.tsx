@@ -671,7 +671,6 @@ export default class PasteHandler extends Extension {
       }
       case "code": {
         this.hidePasteMenu();
-        void this.insertCodeSnippet();
         break;
       }
       case "mention_list": {
@@ -698,6 +697,10 @@ export default class PasteHandler extends Extension {
           this.editor.commands.embed({ href: attrs.href });
           return true;
         },
+      code: (): Command => () => {
+        void this.insertCodeSnippet();
+        return true;
+      },
       embedLink:
         (attrs: Record<string, Primitive>): Command =>
         (state, dispatch) => {
