@@ -1,105 +1,215 @@
 import * as React from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { toast } from "sonner";
+import { IntegrationService } from "@shared/types";
 import { errToString } from "@shared/utils/error";
 import Button from "~/components/Button";
 import Flex from "~/components/Flex";
 import Input from "~/components/Input";
 import Text from "~/components/Text";
+import env from "~/env";
 import useStores from "~/hooks/useStores";
 import { client } from "~/utils/ApiClient";
-import { redirectTo } from "~/utils/urls";
 import { GiteaUtils } from "../../shared/GiteaUtils";
+import type { GiteaBotAccess } from "../../shared/types";
+import { GiteaBotForm } from "./GiteaBotForm";
+import { GiteaOAuthForm } from "./GiteaOAuthForm";
+import { GiteaAccountType, GiteaTokenForm } from "./GiteaTokenForm";
+
+enum Step {
+  Instance = "instance",
+  Token = "token",
+  Bot = "bot",
+  OAuth = "oauth",
+  Done = "done",
+}
 
 /**
- * Dialog that collects the details of a Gitea instance and its OAuth
- * application, then starts the OAuth flow.
+ * Dialog that connects a Forgejo or Gitea instance: its address, then a token,
+ * then what the bot can read when there is a bot to create.
+ *
+ * @returns the current step.
  */
 export function GiteaConnectDialog() {
   const { t } = useTranslation();
-  const { dialogs } = useStores();
+  const { dialogs, integrations } = useStores();
+  const [step, setStep] = React.useState(Step.Instance);
+  const [address, setAddress] = React.useState("");
   const [url, setUrl] = React.useState("");
-  const [clientId, setClientId] = React.useState("");
-  const [clientSecret, setClientSecret] = React.useState("");
-  const [saving, setSaving] = React.useState(false);
-  const redirectUri = GiteaUtils.callbackUrl();
+  const [hasTokenLinks, setHasTokenLinks] = React.useState(false);
+  const [accountType, setAccountType] = React.useState(GiteaAccountType.Bot);
+  const [setupToken, setSetupToken] = React.useState("");
+  const [access, setAccess] = React.useState<GiteaBotAccess>();
+  const [account, setAccount] = React.useState("");
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<string>();
+  const appName = env.APP_NAME;
 
-  const handleSubmit = React.useCallback(
-    async (ev: React.FormEvent) => {
-      ev.preventDefault();
-      setSaving(true);
+  const goTo = (next: Step) => {
+    setError(undefined);
+    setStep(next);
+  };
 
-      try {
-        const res = await client.post("/gitea.connect", {
-          url: url.trim().replace(/\/+$/, ""),
-          clientId: clientId.trim(),
-          clientSecret: clientSecret.trim(),
+  const run = async (request: () => Promise<void>) => {
+    setLoading(true);
+    setError(undefined);
+    try {
+      await request();
+    } catch (err) {
+      setError(errToString(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleConnected = async (name: string) => {
+    await integrations.fetchAll({
+      service: IntegrationService.Gitea,
+      withRelations: true,
+    });
+    toast.success(t("{{ name }} is connected", { name }));
+  };
+
+  const handleSubmitInstance = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    void run(async () => {
+      const { data } = await client.post("/gitea.instance", {
+        url: GiteaUtils.normalizeInstanceUrl(address),
+      });
+      setUrl(data.url);
+      setHasTokenLinks(data.hasTokenLinks);
+      goTo(Step.Token);
+    });
+  };
+
+  const handleSubmitToken = (token: string) =>
+    run(async () => {
+      if (accountType === GiteaAccountType.Bot) {
+        const { data } = await client.post("/gitea.botAccess", {
+          url,
+          setupToken: token,
         });
-        dialogs.closeAllModals();
-        redirectTo(res.data.redirectUrl);
-      } catch (err) {
-        toast.error(errToString(err));
-      } finally {
-        setSaving(false);
+        setSetupToken(token);
+        setAccess(data);
+        goTo(Step.Bot);
+        return;
       }
-    },
-    [url, clientId, clientSecret, dialogs]
-  );
 
-  const handleFocusRedirectUri = React.useCallback(
-    (ev: React.FocusEvent<HTMLInputElement>) => ev.currentTarget.select(),
-    []
-  );
+      const { data } = await client.post("/gitea.connectToken", {
+        url,
+        accessToken: token,
+      });
+      await handleConnected(data.account);
+      dialogs.closeAllModals();
+    });
 
-  return (
-    <form onSubmit={handleSubmit}>
-      <Flex column gap={12}>
+  const handleSubmitBot = (username: string, chosen: GiteaBotAccess) =>
+    run(async () => {
+      const { data } = await client.post("/gitea.createBot", {
+        url,
+        setupToken,
+        username,
+        ...chosen,
+      });
+      setSetupToken("");
+      await handleConnected(data.account);
+      if (data.setupTokenRevoked) {
+        dialogs.closeAllModals();
+        return;
+      }
+      setAccount(data.account);
+      goTo(Step.Done);
+    });
+
+  const handleAccountTypeChange = (value: GiteaAccountType) => {
+    setError(undefined);
+    setAccountType(value);
+  };
+
+  if (step === Step.OAuth) {
+    return <GiteaOAuthForm url={url} onBack={() => goTo(Step.Token)} />;
+  }
+
+  if (step === Step.Token) {
+    return (
+      <GiteaTokenForm
+        key={accountType}
+        url={url}
+        hasTokenLinks={hasTokenLinks}
+        accountType={accountType}
+        onAccountTypeChange={handleAccountTypeChange}
+        onSubmit={handleSubmitToken}
+        onBack={() => goTo(Step.Instance)}
+        onUseOAuth={() => goTo(Step.OAuth)}
+        loading={loading}
+        error={error}
+      />
+    );
+  }
+
+  if (step === Step.Bot && access) {
+    return (
+      <GiteaBotForm
+        access={access}
+        onSubmit={handleSubmitBot}
+        onBack={() => goTo(Step.Token)}
+        loading={loading}
+        error={error}
+      />
+    );
+  }
+
+  if (step === Step.Done) {
+    const tokenPage = GiteaUtils.tokenPageUrl(url, {
+      name: "",
+      scopes: [],
+      hasTokenLinks: false,
+    });
+
+    return (
+      <Flex column gap={16}>
         <Text as="p" type="secondary">
           <Trans>
-            Create an OAuth2 application in the settings of your Gitea or
-            Forgejo instance with the redirect URI below, then enter its
-            details.
+            {{ account }} is connected. One thing is left: this instance doesn’t
+            let {{ appName }} delete the token you pasted. Delete it there,
+            because it’s no longer needed.
           </Trans>
         </Text>
+        <Flex justify="flex-end" gap={8}>
+          <Button
+            as="a"
+            href={tokenPage}
+            target="_blank"
+            rel="noopener noreferrer"
+            neutral
+          >
+            {t("Open your tokens")}
+          </Button>
+          <Button onClick={dialogs.closeAllModals}>{t("Done")}</Button>
+        </Flex>
+      </Flex>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmitInstance}>
+      <Flex column gap={12}>
         <Input
-          label={t("Redirect URI")}
-          value={redirectUri}
-          onFocus={handleFocusRedirectUri}
-          readOnly
-        />
-        <Input
-          label={t("Gitea URL")}
-          placeholder="https://gitea.example.com"
-          value={url}
-          onChange={(ev) => setUrl(ev.currentTarget.value)}
-          pattern="https://.*"
-          title={t("URL must start with https")}
+          label={t("Instance URL")}
+          placeholder="forgejo.example.com"
+          value={address}
+          onChange={(ev) => setAddress(ev.currentTarget.value)}
+          inputMode="url"
+          autoCapitalize="none"
+          spellCheck={false}
+          error={error}
+          aria-invalid={!!error}
           required
           autoFocus
         />
-        <Input
-          label={t("Client ID")}
-          placeholder={t("OAuth application ID")}
-          value={clientId}
-          onChange={(ev) => setClientId(ev.currentTarget.value)}
-          required
-        />
-        <Input
-          label={t("Client secret")}
-          placeholder={t("OAuth application secret")}
-          value={clientSecret}
-          onChange={(ev) => setClientSecret(ev.currentTarget.value)}
-          type="password"
-          required
-        />
         <Flex justify="flex-end">
-          <Button
-            type="submit"
-            disabled={
-              !url.trim() || !clientId.trim() || !clientSecret.trim() || saving
-            }
-          >
-            {saving ? `${t("Connecting")}…` : t("Connect")}
+          <Button type="submit" disabled={!address.trim() || loading}>
+            {loading ? `${t("Checking")}…` : t("Continue")}
           </Button>
         </Flex>
       </Flex>
