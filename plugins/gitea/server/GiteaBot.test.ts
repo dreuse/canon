@@ -60,6 +60,7 @@ function fakeForgejo({
     botTokens: [{ id: 1, name: "Canon 2026-01-01" }],
     tokenRequests: [] as { scopes: string[] }[],
     accountRequests: [] as Record<string, string | boolean>[],
+    hidesEmail: false,
     setupTokenRevoked: false,
     revokedBotTokens: [] as string[],
   };
@@ -128,6 +129,16 @@ function fakeForgejo({
           account.login === params.login ? { ...account, password } : account
         );
         return HttpResponse.json(presentUser(params.login));
+      }
+    ),
+    http.patch<never, { hide_email: boolean }>(
+      `${api}/user/settings`,
+      async ({ request }) => {
+        if (!isBot(request)) {
+          return HttpResponse.json({ message: "" }, { status: 401 });
+        }
+        state.hidesEmail = (await request.json()).hide_email;
+        return HttpResponse.json({});
       }
     ),
     http.get(`${api}/orgs/:org/teams/search`, () =>
@@ -346,6 +357,12 @@ describe("#gitea.createBot", () => {
     expect(integration.authentication.token).toEqual(botToken);
     expect(integration.authentication.refreshToken).toBeFalsy();
     expect(integration.authentication.scopes).toEqual(GiteaUtils.tokenScopes);
+  });
+
+  it("should hide the address that proves who created the bot before giving access", async () => {
+    const state = fakeForgejo({ failingOrganization: "acme" });
+    expect((await createBot(await buildAdmin())).status).toEqual(400);
+    expect(state.hidesEmail).toBe(true);
   });
 
   it("should stop the bot from watching repositories and revoke the setup token", async () => {

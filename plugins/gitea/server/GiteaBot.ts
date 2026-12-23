@@ -107,6 +107,7 @@ export class GiteaBot {
   public async create(username: string, access: GiteaBotAccess) {
     return this.explainErrors(async () => {
       const credentials = await this.ensureAccount(username);
+      await this.hideEmail(credentials);
       await this.inBatches(access.organizations, (name) =>
         this.joinOrganization(name, credentials.username)
       );
@@ -193,6 +194,22 @@ export class GiteaBot {
       .digest("hex")
       .slice(0, EMAIL_SIGNATURE_LENGTH);
     return `${signature}@${this.teamId}.invalid`.toLowerCase();
+  }
+
+  /**
+   * Hides the address of the bot from other people on the instance. Anyone who
+   * knows it could register it again after the bot is deleted, and the next
+   * setup would trust their account.
+   *
+   * @param credentials - the credentials of the bot.
+   */
+  private async hideEmail(credentials: Credentials) {
+    await this.send({
+      path: "/user/settings",
+      method: "PATCH",
+      headers: this.basicAuth(credentials),
+      body: { hide_email: true },
+    });
   }
 
   private async findAccount(username: string) {
