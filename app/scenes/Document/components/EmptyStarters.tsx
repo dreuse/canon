@@ -60,7 +60,7 @@ export const EmptyStarters = observer(function EmptyStarters({
   ...options
 }: Props) {
   const { t } = useTranslation();
-  const user = useCurrentUser();
+  const user = useCurrentUser({ rejectOnEmpty: false });
   const { templates, collections, dialogs } = useStores();
   const { editor } = useDocumentContext();
   const { collectionId } = options.document;
@@ -70,8 +70,10 @@ export const EmptyStarters = observer(function EmptyStarters({
   const headingId = React.useId();
 
   React.useEffect(() => {
-    void templates.fetchAllIfNeeded();
-  }, [templates]);
+    if (show) {
+      void templates.fetchAllIfNeeded();
+    }
+  }, [show, templates]);
 
   const collectionTemplates = templates.published
     .filter(
@@ -115,7 +117,7 @@ export const EmptyStarters = observer(function EmptyStarters({
     });
   }, [dialogs, collectionId, t]);
 
-  if (!show) {
+  if (!show || !user) {
     return null;
   }
 

@@ -186,6 +186,16 @@ describe("Empty document starters", () => {
     expect(screen.queryByText("Or start with")).toBeNull();
   });
 
+  it("renders nothing and fetches nothing for a signed-out share visitor", () => {
+    vi.mocked(stores.templates.fetchAllIfNeeded).mockClear();
+    runInAction(() => {
+      stores.auth.currentUserId = null;
+    });
+    renderStarters({ shareId: "share-1" });
+    expect(screen.queryByText("Or start with")).toBeNull();
+    expect(stores.templates.fetchAllIfNeeded).not.toHaveBeenCalled();
+  });
+
   it("R11 keeps the other starters when the collection has no templates", () => {
     TEMPLATE_TITLES.forEach((title) =>
       stores.templates.remove(`template-${title}`)
