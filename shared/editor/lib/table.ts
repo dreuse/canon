@@ -3,12 +3,16 @@ import { TableMap, type MutableAttrs } from "prosemirror-tables";
 import { Decoration, type EditorView } from "prosemirror-view";
 import { isBrowser } from "../../utils/browser";
 import { isNearWhite, toHexColor, validateColorHex } from "../../utils/color";
-import { TableLayout, type TableStyle, type NodeAttrMark } from "../types";
+import {
+  TableLayout,
+  type TableFilter,
+  type TableStyle,
+  type NodeAttrMark,
+} from "../types";
 import { readableColor } from "polished";
 
 export interface TableAttrs {
   layout: TableLayout | null;
-  style: TableStyle | null;
 }
 
 export interface CellAttrs {

@@ -6,7 +6,6 @@ import {
   columnResizing,
   deleteTable,
   goToNextCell,
-  moveTableColumn,
   moveTableRow,
   tableEditing,
   toggleHeader,
@@ -24,6 +23,8 @@ import {
   distributeColumns,
   sortTable,
   setTableAttr,
+  moveColumn,
+  openTableFilter,
   deleteColSelection,
   deleteColumns,
   deleteRows,
@@ -47,12 +48,13 @@ import { TableColumnResizePlugin } from "../plugins/TableColumnResizePlugin";
 import { TableLayoutPlugin } from "../plugins/TableLayoutPlugin";
 import tablesRule from "../rules/tables";
 import { EditorStyleHelper } from "../styles/EditorStyleHelper";
-import { type TableLayout, TableStyle } from "../types";
+import { type TableFilter, type TableLayout, TableStyle } from "../types";
 import Node from "./Node";
 import { TableView } from "./TableView";
 
 export type TableAttrs = {
   layout: TableLayout | null;
+  filters: TableFilter[] | null;
 };
 
 export default class Table extends Node {
@@ -70,9 +72,6 @@ export default class Table extends Node {
       attrs: {
         layout: {
           default: null,
-        },
-        style: {
-          default: TableStyle.grid,
         },
       },
       toDOM() {
@@ -103,7 +102,8 @@ export default class Table extends Node {
       addRowBefore,
       addRowAfter,
       moveTableRow,
-      moveTableColumn,
+      moveTableColumn: moveColumn,
+      openTableFilter,
       deleteRow: () => deleteRows(),
       deleteTable: () => deleteTable,
       exportTable,
