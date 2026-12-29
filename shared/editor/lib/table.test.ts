@@ -12,7 +12,6 @@ import {
   isValidCellAlignment,
   isValidCellMarks,
   isValidCellSpan,
-  setCellAttrs,
 } from "./table";
 
 const schema = new Schema({

@@ -4,7 +4,6 @@ import { buildDarkTheme, buildLightTheme } from "@shared/styles/theme";
 import type { ThemeOverride } from "@shared/styles/theme";
 import { validateColorHex } from "@shared/utils/color";
 import { Theme } from "~/stores/UiStore";
-import useMediaQuery from "~/hooks/useMediaQuery";
 import useIsPrinting from "~/hooks/useIsPrinting";
 import useStores from "./useStores";
 import useQuery from "./useQuery";

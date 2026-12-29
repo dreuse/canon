@@ -82,7 +82,7 @@ import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
 import TextBundleHelper from "@server/models/helpers/TextBundleHelper";
 import SearchProviderManager from "@server/utils/SearchProviderManager";
 import { TextHelper } from "@server/models/helpers/TextHelper";
-import { authorize, authorizeScope, can, cannot } from "@server/policies";
+import { authorize, authorizeScope, cannot } from "@server/policies";
 import {
   presentDocument,
   presentDocumentInsight,

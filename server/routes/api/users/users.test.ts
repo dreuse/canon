@@ -2,7 +2,7 @@ import { faker } from "@faker-js/faker";
 import { EmailDisplay, TeamPreference, UserRole } from "@shared/types";
 import ConfirmUpdateEmail from "@server/emails/templates/ConfirmUpdateEmail";
 import SignoutAllUsersTask from "@server/queues/tasks/SignoutAllUsersTask";
-import { Event, GroupUser, Team, TeamDomain } from "@server/models";
+import { Event, GroupUser, TeamDomain } from "@server/models";
 import {
   buildTeam,
   buildAdmin,

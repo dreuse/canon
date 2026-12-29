@@ -5,14 +5,7 @@ import {
   Scope,
 } from "@shared/types";
 import { DeprecationValidation } from "@shared/validations";
-import {
-  Document,
-  Collection,
-  Event,
-  UserMembership,
-  GroupMembership,
-  View,
-} from "@server/models";
+import { UserMembership, GroupMembership, View } from "@server/models";
 import type { User } from "@server/models";
 import { callMcpTool } from "@server/test/McpHelper";
 import {
