@@ -26,7 +26,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsTitle } from "./components/SettingsTitle";
 
 function Security() {
-  const { dialogs } = useStores();
+  const { dialogs, users } = useStores();
   const team = useCurrentTeam();
   const { t } = useTranslation();
   const can = usePolicy(team);
@@ -274,6 +274,27 @@ function Security() {
     [data, saveData, t, dialogs, team.signinMethods]
   );
 
+  const handleSignoutAll = React.useCallback(() => {
+    dialogs.openModal({
+      title: t("Sign out all users"),
+      content: (
+        <ConfirmationDialog
+          onSubmit={async () => {
+            await users.signoutAll();
+            toast.success(t("All other users will be signed out shortly"));
+          }}
+          submitText={t("Sign out")}
+          savingText={`${t("Signing out")}…`}
+          danger
+        >
+          {t(
+            "Are you sure you want to sign out all users? Everyone except you will be signed out on all devices and must sign in again. API keys are not affected."
+          )}
+        </ConfirmationDialog>
+      ),
+    });
+  }, [dialogs, users, t]);
+
   return (
     <Scene title={t("Security")} icon={<ShieldIcon />}>
       <SettingsTitle title={t("Security")}>
@@ -494,6 +515,24 @@ function Security() {
           </SettingRow>
         )}
       </SettingsSection>
+
+      {can.update && (
+        <SettingsSection title={t("Sessions")}>
+          <SettingRow
+            label={t("Sign out all users")}
+            name="signoutAll"
+            description={t(
+              "Sign out everyone except you from all devices. Use this if you think that a session was compromised."
+            )}
+          >
+            <span>
+              <Button onClick={handleSignoutAll} neutral>
+                {t("Sign out all users")}…
+              </Button>
+            </span>
+          </SettingRow>
+        </SettingsSection>
+      )}
     </Scene>
   );
 }
