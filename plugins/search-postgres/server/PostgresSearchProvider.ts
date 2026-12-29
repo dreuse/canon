@@ -15,6 +15,7 @@ import type { SearchableModel } from "@shared/types";
 import { DirectionFilter, SortFilter } from "@shared/types";
 import { searchPattern } from "@shared/utils/searchPattern";
 import { regexIndexOf, regexLastIndexOf } from "@shared/utils/string";
+import { DocumentValidation } from "@shared/validations";
 import { getUrls } from "@shared/utils/urls";
 import { ValidationError } from "@server/errors";
 import Collection from "@server/models/Collection";
@@ -75,7 +76,7 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
   /**
    * The maximum length of a search query.
    */
-  public static maxQueryLength = 1000;
+  public static maxQueryLength = DocumentValidation.maxSearchQueryLength;
 
   /**
    * How close a title must be to the query for a fuzzy match to count, on the
@@ -309,7 +310,8 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
     } catch (err) {
       if (
         err instanceof Error &&
-        err.message.includes("syntax error in tsquery")
+        (err.message.includes("syntax error in tsquery") ||
+          err.message.includes("no operand in tsquery"))
       ) {
         throw ValidationError("Invalid search query");
       }
@@ -343,6 +345,7 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
         options.sort ?? SortFilter.UpdatedAt,
         options.direction ?? DirectionFilter.DESC,
       ],
+      ["id", options.direction ?? DirectionFilter.DESC],
     ];
 
     return Document.withMembershipScope(user.id, {
@@ -379,7 +382,10 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
         id: collectionIds,
         teamId: user.teamId,
       },
-      order: [["name", "ASC"]],
+      order: [
+        ["name", "ASC"],
+        ["id", "ASC"],
+      ],
       replacements: { query: QueryHelper.likeContains(query ?? "") },
       limit,
       offset,
@@ -430,7 +436,8 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
     } catch (err) {
       if (
         err instanceof Error &&
-        err.message.includes("syntax error in tsquery")
+        (err.message.includes("syntax error in tsquery") ||
+          err.message.includes("no operand in tsquery"))
       ) {
         throw ValidationError("Invalid search query");
       }
@@ -490,8 +497,15 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
   private static async rankedSearch(
     options: RankedSearchOptions
   ): Promise<RankedSearch> {
-    const search = await PostgresSearchProvider.runRankedSearch(options);
-    const { query } = options;
+    // URL stripping below is quadratic, so cap untrusted input first.
+    const query = options.query?.slice(
+      0,
+      PostgresSearchProvider.maxQueryLength
+    );
+    const search = await PostgresSearchProvider.runRankedSearch({
+      ...options,
+      query,
+    });
 
     if (search.results.length || !query || query.includes('"')) {
       return search;
@@ -698,6 +712,9 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
         order.push(["searchRanking", "DESC"]);
       }
     }
+
+    // Unique tiebreaker so that offset pagination is stable across pages.
+    order.push(["id", direction ?? DirectionFilter.DESC]);
 
     return { attributes, replacements, order };
   }
@@ -1038,12 +1055,13 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
         // spaces. Ref: https://github.com/caub/pg-tsquery/issues/27
         quotedSearch ? limitedQuery.trim() : `${limitedQuery.trim()}*`
       )
-        // Strip any trailing join (&) or escape (\) characters, in any
+        // Strip any trailing join (&, |) or escape (\) characters, in any
         // combination, so we never hand to_tsquery an operator with no
-        // operand (e.g. a tail of "&\" would leave a dangling "&").
-        .replace(/[&\\]+$/, "")
+        // operand (e.g. a tail of "&\" would leave a dangling "&", and a
+        // trailing single quote after "|" leaves a dangling "|").
+        .replace(/[&|\\]+$/, "")
         // A leading single quote can also leave a join with no operand.
-        .replace(/^&+/, "")
+        .replace(/^[&|]+/, "")
     );
   }
 

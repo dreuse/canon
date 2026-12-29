@@ -16,7 +16,7 @@ import semver from "semver";
 interface Props {
   /** The document ID to update. */
   documentId: string;
-  /** Current collaborative state. */
+  /** Current collaborative state, the stored state is merged into it. */
   ydoc: Y.Doc;
   /** The collaborators and sequence associated with this snapshot. */
   collaborators: CollaboratorSnapshot;
@@ -46,30 +46,16 @@ export default async function documentCollaborativeUpdater({
   isLastConnection,
   clientVersion,
 }: Props) {
-  const state = Y.encodeStateAsUpdate(ydoc);
-
-  // Round-trip through the schema so the stored JSON is canonical. The raw
-  // y-prosemirror output includes empty `attrs: {}` on every mark, and outputs
-  // properties in a different order - resulting in spurious "edits". The JSON
-  // round-trip additionally drops undefined-valued attrs, which are absent
-  // from previously stored content but present on `Node.toJSON` output.
-  const content = JSON.parse(
-    JSON.stringify(
-      Node.fromJSON(schema, yDocToProsemirrorJSON(ydoc, "default")).toJSON()
-    )
-  ) as ProsemirrorData;
-
-  // extract collaborators from doc user data
-  const pud = new Y.PermanentUserData(ydoc);
-  const pudIds = Array.from(pud.clients.values());
-
   return sequelize.transaction(async (transaction) => {
-    await sequelize.query(`SET LOCAL lock_timeout = '15s';`, {
-      transaction,
-    });
+    // Persistence is not bound to an HTTP request, so it must not inherit the
+    // request statement timeout of the collaboration process.
+    await sequelize.query(
+      `SET LOCAL statement_timeout = '30s'; SET LOCAL lock_timeout = '15s';`,
+      { transaction }
+    );
 
     // Only the columns read below are selected, the deprecated markdown text
-    // and collaborative state can each be megabytes and are not needed here.
+    // can be megabytes and is not needed here.
     const document = await Document.unscoped().findOne({
       attributes: [
         "id",
@@ -81,6 +67,7 @@ export default async function documentCollaborativeUpdater({
         "editorVersion",
         "lastModifiedById",
         "revisionCount",
+        "state",
         "teamId",
       ],
       where: {
@@ -94,6 +81,29 @@ export default async function documentCollaborativeUpdater({
       rejectOnEmpty: true,
       paranoid: false,
     });
+
+    // Merge in the stored state, which can have API updates made after ydoc
+    // was copied from the collaboration room.
+    if (document.state) {
+      Y.applyUpdate(ydoc, document.state);
+    }
+
+    const state = Y.encodeStateAsUpdate(ydoc);
+
+    // Round-trip through the schema so the stored JSON is canonical. The raw
+    // y-prosemirror output includes empty `attrs: {}` on every mark, and outputs
+    // properties in a different order - resulting in spurious "edits". The JSON
+    // round-trip additionally drops undefined-valued attrs, which are absent
+    // from previously stored content but present on `Node.toJSON` output.
+    const content = JSON.parse(
+      JSON.stringify(
+        Node.fromJSON(schema, yDocToProsemirrorJSON(ydoc, "default")).toJSON()
+      )
+    ) as ProsemirrorData;
+
+    // extract collaborators from doc user data
+    const pud = new Y.PermanentUserData(ydoc);
+    const pudIds = Array.from(pud.clients.values());
 
     const isUnchanged = isEqual(document.content, content);
     const isDeleted = !!document.deletedAt;
@@ -118,16 +128,16 @@ export default async function documentCollaborativeUpdater({
       ...pudIds,
     ]);
 
-    // Either the client or server version could be null, or they could both be
-    // set. In that case we want to use the greater (newer) version.
+    // Either version could be missing or invalid, if both are valid we want to
+    // use the greater (newer) version.
+    const validClientVersion = semver.valid(clientVersion);
+    const validStoredVersion = semver.valid(document.editorVersion);
     const editorVersion =
-      document.editorVersion && clientVersion
-        ? semver.gt(clientVersion, document.editorVersion)
-          ? clientVersion
-          : document.editorVersion
-        : clientVersion
-          ? clientVersion
-          : document.editorVersion;
+      validClientVersion && validStoredVersion
+        ? semver.gt(validClientVersion, validStoredVersion)
+          ? validClientVersion
+          : validStoredVersion
+        : (validClientVersion ?? validStoredVersion);
 
     await document.update(
       {

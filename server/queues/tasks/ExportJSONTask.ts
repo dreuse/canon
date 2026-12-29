@@ -3,9 +3,11 @@ import { omit } from "es-toolkit/compat";
 import type { NavigationNode } from "@shared/types";
 import env from "@server/env";
 import type { Collection, FileOperation } from "@server/models";
-import { Attachment, Document } from "@server/models";
+import { Attachment, Document, Team, User } from "@server/models";
+import AttachmentHelper from "@server/models/helpers/AttachmentHelper";
 import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
+import { can } from "@server/policies";
 import { presentAttachment, presentCollection } from "@server/presenters";
 import { sequelizeReadOnly } from "@server/storage/database";
 import type { CollectionJSONExport, JSONExportMetadata } from "@server/types";
@@ -20,6 +22,12 @@ export default class ExportJSONTask extends ExportTask {
     fileOperation: FileOperation
   ) {
     const usedFilenames = new Set<string>();
+    const user = await User.findByPk(fileOperation.userId, {
+      paranoid: false,
+      rejectOnEmpty: true,
+    });
+    const team = await Team.findByPk(user.teamId, { rejectOnEmpty: true });
+    const includeEmails = !!can(user, "readEmail", team);
 
     return ZipHelper.toTmpFile(async (zip) => {
       // serial to avoid overloading, slow and steady wins the race
@@ -35,6 +43,7 @@ export default class ExportJSONTask extends ExportTask {
           zip,
           collection,
           fileOperation.options?.includeAttachments ?? true,
+          includeEmails,
           filename
         );
       }
@@ -71,6 +80,7 @@ export default class ExportJSONTask extends ExportTask {
     zip: ZipFile,
     collection: Collection,
     includeAttachments: boolean,
+    includeEmails: boolean,
     filename: string
   ) {
     const output: CollectionJSONExport = {
@@ -87,7 +97,7 @@ export default class ExportJSONTask extends ExportTask {
 
     const addAttachments = (attachments: Attachment[]) => {
       for (const attachment of attachments) {
-        this.addAttachmentToArchive(zip, attachment, attachment.key);
+        AttachmentHelper.addToArchive(zip, attachment, attachment.key);
 
         output.attachments[attachment.id] = {
           ...omit(presentAttachment(attachment), "url"),
@@ -145,7 +155,7 @@ export default class ExportJSONTask extends ExportTask {
           data: await DocumentHelper.toJSON(document),
           createdById: document.createdById,
           createdByName: document.createdBy.name,
-          createdByEmail: document.createdBy.email,
+          createdByEmail: includeEmails ? document.createdBy.email : null,
           createdAt: document.createdAt.toISOString(),
           updatedAt: document.updatedAt.toISOString(),
           publishedAt: document.publishedAt

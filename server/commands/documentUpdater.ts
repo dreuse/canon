@@ -78,6 +78,7 @@ export default async function documentUpdater(
 ): Promise<Document> {
   const { user } = ctx.state.auth;
   const { transaction } = ctx.state;
+  await Document.lockForStructureChange(document, transaction);
   const cId = collectionId || document.collectionId;
 
   if (labelIds) {

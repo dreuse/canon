@@ -37,7 +37,9 @@ allow(User, "read", Document, (actor, document) =>
         DocumentPermission.Admin,
       ]),
       and(!!document?.isDraft, actor.id === document?.createdById),
-      can(actor, "readDocument", document?.collection)
+
+      // Drafts are not shared through the collection.
+      and(!document?.isDraft, can(actor, "readDocument", document?.collection))
     )
   )
 );
@@ -87,7 +89,11 @@ allow(User, "share", Document, (actor, document) =>
     !!document?.isActive,
     isTeamMutable(actor),
     can(actor, "read", document),
-    or(!document?.collection, can(actor, "shareDocument", document?.collection))
+    or(
+      // Without a collection there is no sharing permission to inherit.
+      and(!document?.collection, can(actor, "update", document)),
+      can(actor, "shareDocument", document?.collection)
+    )
   )
 );
 
@@ -220,7 +226,10 @@ allow(User, "restore", Document, (actor, document) =>
         DocumentPermission.ReadWrite,
         DocumentPermission.Admin,
       ]),
-      can(actor, "updateDocument", document?.collection),
+      and(
+        !document?.isDraft,
+        can(actor, "updateDocument", document?.collection)
+      ),
       and(!!document?.isDraft && actor.id === document?.createdById)
     )
   )

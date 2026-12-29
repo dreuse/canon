@@ -1,4 +1,5 @@
 import Router from "@koa/router";
+import semver from "semver";
 import type { WhereOptions } from "sequelize";
 import { Op, Sequelize } from "sequelize";
 import { ProsemirrorDataHelper } from "@shared/utils/ProsemirrorDataHelper";
@@ -14,7 +15,7 @@ import { presentPolicies, presentTemplate } from "@server/presenters";
 import type { APIContext } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { QueryHelper } from "@server/storage/QueryHelper";
-import pagination from "../middlewares/pagination";
+import pagination, { stableOrder } from "../middlewares/pagination";
 import * as T from "./schema";
 
 const router = new Router();
@@ -28,7 +29,9 @@ router.post(
   async (ctx: APIContext<T.TemplatesCreateReq>) => {
     const { id, title, data, icon, color, collectionId, publish } =
       ctx.input.body;
-    const editorVersion = ctx.headers["x-editor-version"] as string | undefined;
+    const editorVersion =
+      semver.valid(ctx.headers["x-editor-version"] as string | undefined) ??
+      undefined;
 
     const { transaction } = ctx.state;
     const { user } = ctx.state.auth;
@@ -118,7 +121,7 @@ router.post(
       const collection = await Collection.findByPk(collectionId, {
         userId: user.id,
       });
-      authorize(user, "read", collection);
+      authorize(user, "readDocument", collection);
     } else {
       where[Op.and].push({
         [Op.or]: [
@@ -153,7 +156,7 @@ router.post(
       ]).findAll({
         where,
         replacements,
-        order: [[sort, direction]],
+        order: stableOrder(sort, direction),
         offset: ctx.state.pagination.offset,
         limit: ctx.state.pagination.limit,
       }),

@@ -4,12 +4,13 @@ import auth from "@server/middlewares/authentication";
 import { rateLimiter } from "@server/middlewares/rateLimiter";
 import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
-import { OAuthAuthentication } from "@server/models";
+import { OAuthAuthentication, OAuthAuthorizationCode } from "@server/models";
 import { authorize } from "@server/policies";
 import { presentPolicies } from "@server/presenters";
 import presentOAuthAuthentication from "@server/presenters/oauthAuthentication";
 import { sequelize } from "@server/storage/database";
 import type { APIContext } from "@server/types";
+import { AuthenticationType } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import pagination from "../middlewares/pagination";
 import * as T from "./schema";
@@ -61,7 +62,7 @@ router.post(
 router.post(
   "oauthAuthentications.delete",
   rateLimiter(RateLimiterStrategy.TwentyFivePerMinute),
-  auth(),
+  auth({ type: AuthenticationType.APP }),
   validate(T.OAuthAuthenticationsDeleteSchema),
   transaction(),
   async (ctx: APIContext<T.OAuthAuthenticationsDeleteReq>) => {
@@ -85,6 +86,10 @@ router.post(
     // Destroy by predicate rather than by instance, so that an authentication
     // created by a token refresh during this request is revoked too.
     await OAuthAuthentication.destroyWithCtx(ctx, { where });
+    await OAuthAuthorizationCode.destroy({
+      where,
+      transaction: ctx.state.transaction,
+    });
 
     ctx.body = {
       success: true,

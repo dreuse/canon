@@ -3,11 +3,13 @@ import { prosemirrorToYDoc } from "y-prosemirror";
 import * as Y from "yjs";
 import type { ProsemirrorData, ReactionSummary } from "@shared/types";
 import { CommentStatusFilter } from "@shared/types";
+import { CommentValidation } from "@shared/validations";
 import { ProsemirrorHelper as SharedProsemirrorHelper } from "@shared/utils/ProsemirrorHelper";
 import documentCollaborativeUpdater from "@server/commands/documentCollaborativeUpdater";
 import { schema } from "@server/editor";
 import { Comment, Document, Reaction } from "@server/models";
 import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
+import FileStorage from "@server/storage/files";
 import {
   buildAdmin,
   buildCollection,
@@ -296,6 +298,29 @@ describe("#comments.list", () => {
     expect(body.pagination.total).toEqual(1);
   });
 
+  it("should not return comments in a private collection for an admin who is not a member", async () => {
+    const admin = await buildAdmin();
+    const collection = await buildCollection({
+      teamId: admin.teamId,
+      permission: null,
+    });
+    const document = await buildDocument({
+      teamId: admin.teamId,
+      collectionId: collection.id,
+    });
+    await buildComment({
+      userId: document.createdById,
+      documentId: document.id,
+    });
+    const res = await server.post("/api/comments.list", admin, {
+      body: {
+        collectionId: collection.id,
+      },
+    });
+
+    expect(res.status).toEqual(403);
+  });
+
   it("should return unresolved comments for a parentCommentId", async () => {
     const team = await buildTeam();
     const user = await buildUser({ teamId: team.id });
@@ -473,6 +498,51 @@ describe("#comments.create", () => {
     expect(body.policies[0].abilities.update).toBeTruthy();
     expect(body.policies[0].abilities.delete).toBeTruthy();
   });
+
+  const images = Array.from(
+    { length: CommentValidation.maxImages + 1 },
+    (_, i) => `![](https://example.com/${i}.png)`
+  );
+
+  it.each([
+    ["inline", images.join(" ")],
+    [
+      "in a table",
+      [
+        "| `a |",
+        "|---|",
+        ...images.map((image) => `| ${image} |`),
+        "| b` |",
+      ].join("\n"),
+    ],
+  ])(
+    "should not allow more than the maximum number of images %s",
+    async (_, text) => {
+      const user = await buildUser();
+      const document = await buildDocument({
+        userId: user.id,
+        teamId: user.teamId,
+      });
+      const storeFromUrl = vi
+        .spyOn(FileStorage, "storeFromUrl")
+        .mockResolvedValue(undefined);
+
+      const res = await server.post("/api/comments.create", user, {
+        body: {
+          documentId: document.id,
+          text,
+        },
+      });
+      const body = await res.json();
+
+      expect(res.status).toEqual(400);
+      expect(body.message).toContain(
+        `Comment must not have more than ${CommentValidation.maxImages} images`
+      );
+      expect(storeFromUrl).not.toHaveBeenCalled();
+      storeFromUrl.mockRestore();
+    }
+  );
 
   it("should not allow replying to a reply", async () => {
     const team = await buildTeam();
@@ -974,10 +1044,12 @@ describe("#comments.create", () => {
           anchorNodeId: "unknown-hash",
         },
       });
+      const body = await res.json();
 
-      // The "was not found" message is transformed to a 404 by the API error
-      // handler, matching the behavior of a missing anchorText.
-      expect(res.status).toEqual(404);
+      expect(res.status).toEqual(400);
+      expect(body.message).toEqual(
+        "anchorNodeId was not found in the document"
+      );
     });
 
     it("should create state when the document has no collaborative state", async () => {
@@ -1031,8 +1103,12 @@ describe("#comments.create", () => {
           anchorNodeId: imageNodeId(),
         },
       });
+      const body = await res.json();
 
-      expect(res.status).toEqual(404);
+      expect(res.status).toEqual(400);
+      expect(body.message).toEqual(
+        "anchorNodeId was not found in the document"
+      );
     });
   });
 });

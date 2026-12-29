@@ -12,6 +12,7 @@ import { authorize } from "@server/policies";
 import { presentComment } from "@server/presenters";
 import AuthenticationHelper from "@shared/helpers/AuthenticationHelper";
 import {
+  authorizeScope,
   error,
   success,
   buildAPIContext,
@@ -60,7 +61,7 @@ export function commentTools(server: McpServer, scopes: string[]) {
           openWorldHint: false,
           readOnlyHint: true,
         },
-        inputSchema: z.object({
+        inputSchema: z.strictObject({
           documentId: optionalString().describe(
             "The document ID to list comments for."
           ),
@@ -124,7 +125,7 @@ export function commentTools(server: McpServer, scopes: string[]) {
               const collection = await Collection.findByPk(collectionId, {
                 userId: user.id,
               });
-              authorize(user, "read", collection);
+              authorize(user, "readDocument", collection);
               resolvedCollectionId = collection.id;
             }
 
@@ -162,7 +163,7 @@ export function commentTools(server: McpServer, scopes: string[]) {
           openWorldHint: false,
           readOnlyHint: false,
         },
-        inputSchema: z.object({
+        inputSchema: z.strictObject({
           documentId: z.string().describe("The document ID to comment on."),
           text: z
             .string()
@@ -286,7 +287,7 @@ export function commentTools(server: McpServer, scopes: string[]) {
           openWorldHint: false,
           readOnlyHint: false,
         },
-        inputSchema: z.object({
+        inputSchema: z.strictObject({
           id: z
             .string()
             .describe("The unique identifier of the comment to update."),
@@ -304,6 +305,12 @@ export function commentTools(server: McpServer, scopes: string[]) {
       },
       withTracing("update_comment", async ({ id, text, status }, context) => {
         try {
+          if (status === "resolved") {
+            authorizeScope("comments.resolve", scopes);
+          } else if (status === "unresolved") {
+            authorizeScope("comments.unresolve", scopes);
+          }
+
           const ctx = buildAPIContext(context);
           const { user } = ctx.state.auth;
 
@@ -337,7 +344,7 @@ export function commentTools(server: McpServer, scopes: string[]) {
 
           // A write that changes nothing must fail loud rather than return a
           // success the caller would read as a completed write — the request
-          // either carried no recognized fields or text identical to the
+          // either carried no fields or text identical to the
           // current comment.
           if (!comment.changed()) {
             return error(
@@ -372,7 +379,7 @@ export function commentTools(server: McpServer, scopes: string[]) {
           openWorldHint: false,
           readOnlyHint: false,
         },
-        inputSchema: z.object({
+        inputSchema: z.strictObject({
           id: z
             .string()
             .describe("The unique identifier of the comment to delete."),

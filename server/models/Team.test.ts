@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { TeamValidation } from "@shared/validations";
-import { Team } from "@server/models";
+import { Team, TeamDomain } from "@server/models";
 import {
   buildTeam,
   buildCollection,
   buildAttachment,
   buildSubdomain,
+  buildUser,
 } from "@server/test/factories";
 
 describe("Team", () => {
@@ -100,6 +101,54 @@ describe("Team", () => {
       expect(await Team.findAvailableSubdomain(slug)).toEqual(
         `${slug.slice(0, max - 1)}1`
       );
+    });
+  });
+
+  describe("isDomainAllowed", () => {
+    it("should allow any domain when the team has no domains", async () => {
+      const team = await buildTeam();
+      expect(await team.isDomainAllowed("test@corp.example")).toEqual(true);
+    });
+
+    it("should match the domain of an email exactly", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      await TeamDomain.create({
+        teamId: team.id,
+        name: "corp.example",
+        createdById: user.id,
+      });
+
+      expect(await team.isDomainAllowed("corp.example")).toEqual(true);
+      expect(await team.isDomainAllowed("test@corp.example")).toEqual(true);
+      expect(await team.isDomainAllowed("Test@Corp.EXAMPLE")).toEqual(true);
+      expect(await team.isDomainAllowed("test+tag@corp.example")).toEqual(true);
+      expect(await team.isDomainAllowed("test@sub.corp.example")).toEqual(
+        false
+      );
+      expect(await team.isDomainAllowed("test@other.example")).toEqual(false);
+      expect(await team.isDomainAllowed(" test@corp.example ")).toEqual(false);
+      expect(await team.isDomainAllowed("test")).toEqual(false);
+    });
+
+    it("should use the domain after the last @", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      await TeamDomain.create({
+        teamId: team.id,
+        name: "corp.example",
+        createdById: user.id,
+      });
+
+      expect(
+        await team.isDomainAllowed('"test@corp.example@"@other.example')
+      ).toEqual(false);
+      expect(
+        await team.isDomainAllowed('"test@corp.example"@other.example')
+      ).toEqual(false);
+      expect(
+        await team.isDomainAllowed('"test@other.example@"@corp.example')
+      ).toEqual(true);
     });
   });
 

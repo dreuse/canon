@@ -1,10 +1,11 @@
 import path from "node:path";
+import semver from "semver";
 import fractionalIndex from "fractional-index";
 import fs from "fs-extra";
 import invariant from "invariant";
 import contentDisposition from "content-disposition";
 import Router from "@koa/router";
-import { escapeRegExp, has, remove, uniq } from "es-toolkit/compat";
+import { escapeRegExp, uniq } from "es-toolkit/compat";
 import mime from "mime-types";
 import type { Order, ScopeOptions, WhereOptions } from "sequelize";
 import type { Filter } from "@shared/helpers/FilterHelper";
@@ -81,7 +82,7 @@ import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
 import TextBundleHelper from "@server/models/helpers/TextBundleHelper";
 import SearchProviderManager from "@server/utils/SearchProviderManager";
 import { TextHelper } from "@server/models/helpers/TextHelper";
-import { authorize, cannot } from "@server/policies";
+import { authorize, authorizeScope, can, cannot } from "@server/policies";
 import {
   presentDocument,
   presentDocumentInsight,
@@ -100,10 +101,13 @@ import FileStorage from "@server/storage/files";
 import type { APIContext } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { convertBareUrlsToEmbedMarkdown } from "@server/utils/embeds";
-import { streamZipResponse } from "@server/utils/koa";
+import { getClientAbortSignal, streamZipResponse } from "@server/utils/koa";
 import { QueryHelper } from "@server/storage/QueryHelper";
 import { getTeamFromContext } from "@server/utils/passport";
-import pagination, { paginateQuery } from "../middlewares/pagination";
+import pagination, {
+  paginateQuery,
+  stableOrder,
+} from "../middlewares/pagination";
 import * as T from "./schema";
 import {
   loadPublicShare,
@@ -279,6 +283,7 @@ router.post(
     // pagination. Only meaningful when the filter targets a single collection.
     let documentIds: string[] = [];
     let collection: Collection | null | undefined;
+    let indexTotal: number | undefined;
     const explicitCollectionId =
       filter !== undefined
         ? extractTopLevelEqValue(filter, "collectionId")
@@ -289,8 +294,14 @@ router.post(
         includeDocumentStructure: true,
       });
       authorize(user, "readDocument", collection);
-      documentIds = (collection.documentStructure || [])
-        .slice(offset, offset + limit)
+      const structure = collection.documentStructure || [];
+      indexTotal = structure.length;
+
+      // One extra id lets client requests detect a next page.
+      documentIds = (
+        direction === "DESC" ? [...structure].reverse() : structure
+      )
+        .slice(offset, offset + limit + 1)
         .map((node) => node.id);
       where[Op.and].push({ id: documentIds });
     }
@@ -323,9 +334,6 @@ router.post(
       );
 
       where[Op.and].push({ id: sourceDocumentIds });
-
-      // For safety, ensure the collectionId is not set in the query.
-      remove(where[Op.and], (cond) => has(cond, "collectionId"));
     }
 
     // A filter referencing publishedAt can surface drafts (the replacement
@@ -401,11 +409,11 @@ router.post(
                 Sequelize.literal(
                   `array_position(ARRAY[:documentIds]::uuid[], "document"."id")`
                 ),
-                direction,
+                "ASC",
               ],
             ]
           : undefined
-        : [[sort, direction]];
+        : stableOrder(sort, direction);
 
     const includeDrafts =
       !!statusFilter?.includes(StatusFilter.Draft) || filterIncludesDrafts;
@@ -432,7 +440,8 @@ router.post(
         }),
       // The membership includes are LEFT JOINs that never filter rows, so
       // the total can be counted without them.
-      () =>
+      async () =>
+        indexTotal ??
         (includeDrafts
           ? Document.unscoped()
           : Document.scope("defaultScope")
@@ -491,7 +500,7 @@ router.post(
 
     const documents = await Document.withMembershipScope(user.id).findAll({
       where,
-      order: [[sort, direction]],
+      order: stableOrder(sort, direction),
       offset: ctx.state.pagination.offset,
       limit: ctx.state.pagination.limit,
     });
@@ -570,7 +579,7 @@ router.post(
     ]).findAll({
       where,
       paranoid: false,
-      order: [[sort, direction]],
+      order: stableOrder(sort, direction),
       offset: ctx.state.pagination.offset,
       limit: ctx.state.pagination.limit,
     });
@@ -604,7 +613,7 @@ router.post(
           where: {
             id: viewIds,
           },
-          order: [[sort, direction]],
+          order: stableOrder(sort, direction),
           include: [
             {
               model: Document.scope([
@@ -649,15 +658,17 @@ router.post(
       authorize(user, "readDocument", collection);
     }
 
-    const collectionIds = collectionId
-      ? [collectionId]
-      : await user.collectionIds();
     const where: WhereOptions = {
       teamId: user.teamId,
       createdById: user.id,
-      collectionId: {
-        [Op.or]: [{ [Op.in]: collectionIds }, { [Op.is]: null }],
-      },
+      collectionId: collectionId
+        ? collectionId
+        : {
+            [Op.or]: [
+              { [Op.in]: await user.collectionIds() },
+              { [Op.is]: null },
+            ],
+          },
       publishedAt: {
         [Op.is]: null,
       },
@@ -675,7 +686,7 @@ router.post(
       includeDrafts: true,
     }).findAll({
       where,
-      order: [[sort, direction]],
+      order: stableOrder(sort, direction),
       offset: ctx.state.pagination.offset,
       limit: ctx.state.pagination.limit,
     });
@@ -824,6 +835,7 @@ router.post(
       includeContent: false,
     });
     authorize(actor, "read", document);
+    authorize(actor, "listUsers", actor.team);
 
     let where: WhereOptions<User> = {
       teamId: document.teamId,
@@ -832,10 +844,12 @@ router.post(
       },
     };
 
+    // Drafts are not shared through the collection, only with the creator.
+    const { isDraft } = document;
     const [collection, memberIds, collectionMemberIds] = await Promise.all([
-      document.$get("collection"),
+      isDraft ? null : document.$get("collection"),
       Document.membershipUserIds(document.id),
-      document.collectionId
+      document.collectionId && !isDraft
         ? Collection.membershipUserIds(document.collectionId)
         : [],
     ]);
@@ -845,7 +859,11 @@ router.post(
       [Op.or]: [
         {
           id: {
-            [Op.in]: uniq([...memberIds, ...collectionMemberIds]),
+            [Op.in]: uniq([
+              ...memberIds,
+              ...collectionMemberIds,
+              ...(isDraft ? [document.createdById] : []),
+            ]),
           },
         },
         collection?.permission
@@ -1033,28 +1051,44 @@ router.post(
         })
       : [];
 
-    // Read attachments and, when exporting HTML, inline small images that are
-    // referenced a single time as base64 data URIs. Any remaining attachments
-    // are bundled alongside the document in a zip.
-    const externalAttachments: { attachment: Attachment; buffer: Buffer }[] =
-      [];
+    // When exporting HTML, inline small images that are referenced a single
+    // time as base64 data URIs. Only these are read into memory; the other
+    // attachments are streamed into a zip with the document.
+    const signal = getClientAbortSignal(ctx.res);
+    const externalAttachments: Attachment[] = [];
+    let inlinedSize = 0;
     for (const attachment of attachments) {
-      const buffer = await AttachmentHelper.readBuffer(attachment);
+      if (signal.aborted) {
+        return;
+      }
 
-      if (contentType === "text/html") {
+      if (
+        contentType === "text/html" &&
+        HTMLHelper.canInlineImage(
+          content,
+          attachment.redirectUrl,
+          attachment.contentType,
+          // BIGINT columns are returned as strings.
+          Number(attachment.size),
+          inlinedSize
+        )
+      ) {
+        const buffer = await AttachmentHelper.readBuffer(attachment);
         const inlined = HTMLHelper.inlineImage(
           content,
           attachment.redirectUrl,
           attachment.contentType,
-          buffer
+          buffer,
+          inlinedSize
         );
         if (inlined !== null) {
           content = inlined;
+          inlinedSize += buffer.length;
           continue;
         }
       }
 
-      externalAttachments.push({ attachment, buffer });
+      externalAttachments.push(attachment);
     }
 
     if (isTextBundle) {
@@ -1064,15 +1098,18 @@ router.post(
       streamZipResponse(
         ctx,
         `${fileName}.${TextBundleHelper.packExtension}`,
-        (zip) => {
-          for (const { attachment, buffer } of externalAttachments) {
+        (zip, zipSignal) => {
+          for (const attachment of externalAttachments) {
             const reference = TextBundleHelper.assetPath(
               attachment.name,
               usedAssetNames
             );
-            zip.addBuffer(buffer, path.join(root, reference), {
-              mtime: attachment.updatedAt,
-            });
+            AttachmentHelper.addToArchive(
+              zip,
+              attachment,
+              path.join(root, reference),
+              zipSignal
+            );
 
             content = content.replace(
               new RegExp(escapeRegExp(attachment.redirectUrl), "g"),
@@ -1109,13 +1146,13 @@ router.post(
       return;
     }
 
-    streamZipResponse(ctx, `${fileName}.zip`, (zip) => {
-      for (const { attachment, buffer } of externalAttachments) {
+    streamZipResponse(ctx, `${fileName}.zip`, (zip, zipSignal) => {
+      for (const attachment of externalAttachments) {
         const location = path.join(
           "attachments",
           `${attachment.id}.${mime.extension(attachment.contentType)}`
         );
-        zip.addBuffer(buffer, location, { mtime: attachment.updatedAt });
+        AttachmentHelper.addToArchive(zip, attachment, location, zipSignal);
 
         content = content.replace(
           new RegExp(escapeRegExp(attachment.redirectUrl), "g"),
@@ -1394,8 +1431,10 @@ router.post(
 
     authorize(user, "update", original);
 
+    let collection: Collection | null = null;
+
     if (collectionId) {
-      const collection = await Collection.findByPk(collectionId, {
+      collection = await Collection.findByPk(collectionId, {
         userId: user.id,
         transaction,
       });
@@ -1406,7 +1445,7 @@ router.post(
 
     const template = await Template.createWithCtx(ctx, {
       editorVersion: original.editorVersion,
-      collectionId,
+      collectionId: collection?.id,
       teamId: user.teamId,
       publishedAt: publish ? new Date() : null,
       lastModifiedById: user.id,
@@ -1446,7 +1485,9 @@ router.post(
       Object.keys(ctx.input.body).every(
         (key) => key === "id" || key === "deprecatedReason"
       );
-    const editorVersion = ctx.headers["x-editor-version"] as string | undefined;
+    const editorVersion =
+      semver.valid(ctx.headers["x-editor-version"] as string | undefined) ??
+      undefined;
 
     const { user } = ctx.state.auth;
     let collection: Collection | null | undefined;
@@ -1555,7 +1596,7 @@ router.post(
 
       // The copy is created in the destination collection, so create permission
       // is required there rather than on the source.
-      if (collection) {
+      if (collectionId || collection) {
         authorize(user, "createDocument", collection);
       }
     }
@@ -1769,6 +1810,11 @@ router.post(
       const attachment = await Attachment.findByPk(attachmentId);
       authorize(user, "read", attachment);
 
+      // The import task deletes the file, so only accept temporary import uploads.
+      if (!attachment.expiresAt) {
+        throw ValidationError("Attachment is not an import upload");
+      }
+
       key = attachment.key;
       fileName = attachment.name;
       mimeType = attachment.contentType;
@@ -1836,7 +1882,9 @@ router.post(
       templateId,
       createdAt,
     } = ctx.input.body;
-    const editorVersion = ctx.headers["x-editor-version"] as string | undefined;
+    const editorVersion =
+      semver.valid(ctx.headers["x-editor-version"] as string | undefined) ??
+      undefined;
 
     const { transaction } = ctx.state;
     const { user } = ctx.state.auth;
@@ -1849,6 +1897,8 @@ router.post(
     let template: Template | null | undefined;
 
     if (templateId) {
+      // The template content is copied into the doc
+      authorizeScope(ctx, "/api/templates.info");
       template = await Template.findByPk(templateId, {
         userId: user.id,
         transaction,
@@ -1945,7 +1995,7 @@ router.post(
     );
 
     let membership = await UserMembership.findOneForUpdate(
-      { documentId: id, userId },
+      { documentId: document.id, userId },
       { transaction }
     );
 
@@ -1959,7 +2009,7 @@ router.post(
     } else {
       membership = await UserMembership.create(
         {
-          documentId: id,
+          documentId: document.id,
           userId,
           index,
           permission: permission || user.defaultDocumentPermission,
@@ -2008,7 +2058,7 @@ router.post(
 
     const membership = await UserMembership.findOne({
       where: {
-        documentId: id,
+        documentId: document.id,
         userId,
       },
       transaction,
@@ -2056,7 +2106,7 @@ router.post(
     authorize(user, "read", group);
 
     let membership = await GroupMembership.findOneForUpdate(
-      { documentId: id, groupId },
+      { documentId: document.id, groupId },
       { transaction }
     );
 
@@ -2070,7 +2120,7 @@ router.post(
     } else {
       membership = await GroupMembership.create(
         {
-          documentId: id,
+          documentId: document.id,
           groupId,
           permission: permission ?? DocumentPermission.ReadWrite,
           createdById: user.id,
@@ -2114,13 +2164,19 @@ router.post(
 
     const membership = await GroupMembership.findOne({
       where: {
-        documentId: id,
+        documentId: document.id,
         groupId,
       },
       transaction,
       lock: transaction.LOCK.NO_KEY_UPDATE,
       rejectOnEmpty: true,
     });
+
+    if (membership.sourceId) {
+      throw ValidationError(
+        "Cannot remove access that is inherited from a parent document"
+      );
+    }
 
     await membership.destroy(ctx.context);
 
@@ -2143,7 +2199,7 @@ router.post(
     authorize(actor, "update", document);
 
     let where: WhereOptions<UserMembership> = {
-      documentId: id,
+      documentId: document.id,
     };
     let userWhere;
 
@@ -2203,7 +2259,7 @@ router.post(
     authorize(user, "update", document);
 
     let where: WhereOptions<GroupMembership> = {
-      documentId: id,
+      documentId: document.id,
     };
     let groupWhere;
 
@@ -2270,17 +2326,27 @@ router.post(
         deletedAt: {
           [Op.ne]: null,
         },
-        [Op.or]: [
+        [Op.and]: [
           {
-            collectionId: {
-              [Op.in]: collectionIds,
-            },
+            [Op.or]: [
+              {
+                collectionId: {
+                  [Op.in]: collectionIds,
+                },
+              },
+              {
+                createdById: user.id,
+                collectionId: {
+                  [Op.is]: null,
+                },
+              },
+            ],
           },
           {
-            createdById: user.id,
-            collectionId: {
-              [Op.is]: null,
-            },
+            [Op.or]: [
+              { publishedAt: { [Op.ne]: null } },
+              ...(await draftVisibilityClauses(user)),
+            ],
           },
         ],
       },

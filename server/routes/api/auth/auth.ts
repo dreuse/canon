@@ -114,7 +114,7 @@ router.post("auth.config", async (ctx: APIContext<T.AuthConfigReq>) => {
 });
 
 /** Authentication services that don't require SSO validation. */
-const NON_SSO_SERVICES = ["email", "passkeys"];
+const NON_SSO_SERVICES = ["email"];
 
 router.post("auth.info", auth(), async (ctx: APIContext<T.AuthInfoReq>) => {
   const { user, service, type, token } = ctx.state.auth;
@@ -139,9 +139,8 @@ router.post("auth.info", auth(), async (ctx: APIContext<T.AuthInfoReq>) => {
   );
 
   // If the user did not _just_ sign in then we need to check if they continue
-  // to have access to the workspace they are signed into. This only applies
-  // to SSO sessions - email and passkey logins don't have associated
-  // UserAuthentication records that need validation.
+  // to have access to the workspace they are signed into. Passkey sessions are
+  // included so that removal at an SSO provider the user also has applies.
   const requiresSSOValidation = !service || !NON_SSO_SERVICES.includes(service);
   if (
     requiresSSOValidation &&
@@ -186,7 +185,7 @@ router.post("auth.info", auth(), async (ctx: APIContext<T.AuthInfoReq>) => {
 
 router.post(
   "auth.delete",
-  auth(),
+  auth({ type: AuthenticationType.APP }),
   transaction(),
   async (ctx: APIContext<T.AuthDeleteReq>) => {
     const { auth, transaction } = ctx.state;

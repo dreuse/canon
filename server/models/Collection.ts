@@ -78,6 +78,7 @@ import Group from "./Group";
 import GroupMembership from "./GroupMembership";
 import GroupUser from "./GroupUser";
 import Import from "./Import";
+import Pin from "./Pin";
 import Team from "./Team";
 import User from "./User";
 import UserMembership from "./UserMembership";
@@ -446,6 +447,26 @@ class Collection extends ParanoidModel<
 
   @BeforeDestroy
   static async deleteDocuments(model: Collection, ctx: APIContext["context"]) {
+    // Archived documents are included so they stay restorable from the trash.
+    const where = {
+      teamId: model.teamId,
+      collectionId: model.id,
+    };
+
+    // The bulk update below skips the Document destroy hook, so pins are removed here.
+    const documents = await Document.scope("published").findAll({
+      attributes: ["id"],
+      where,
+      transaction: ctx.transaction,
+    });
+    const pinOptions = {
+      ...ctx,
+      where: { documentId: documents.map((document) => document.id) },
+      individualHooks: true,
+      event: { publish: true },
+    };
+    await Pin.destroy(pinOptions);
+
     // A bulk update rather than a destroy per document, so `deletedById` is
     // written here instead of by the hook on ParanoidModel.
     await Document.update(
@@ -456,13 +477,7 @@ class Collection extends ParanoidModel<
       },
       {
         transaction: ctx.transaction,
-        where: {
-          teamId: model.teamId,
-          collectionId: model.id,
-          archivedAt: {
-            [Op.is]: null,
-          },
-        },
+        where,
       }
     );
   }
@@ -504,22 +519,31 @@ class Collection extends ParanoidModel<
       transaction: options.transaction,
     });
 
-    if (!existing) {
-      return UserMembership.create(
-        {
-          collectionId: model.id,
-          userId: model.createdById,
-          permission: CollectionPermission.Admin,
-          createdById: model.createdById,
-        },
-        {
-          transaction: options.transaction,
-          hooks: false,
-        }
-      );
+    if (existing) {
+      return existing;
     }
 
-    return existing;
+    const membership = await UserMembership.create(
+      {
+        collectionId: model.id,
+        userId: model.createdById,
+        permission: CollectionPermission.Admin,
+        createdById: model.createdById,
+      },
+      {
+        transaction: options.transaction,
+        hooks: false,
+      }
+    );
+
+    // The membership is created without hooks, so clear the cache here.
+    await afterCommit(options.transaction, () =>
+      CacheHelper.removeData(
+        RedisPrefixHelper.getUserCollectionIdsKey(model.createdById)
+      )
+    );
+
+    return membership;
   }
 
   @BeforeUpdate
@@ -852,11 +876,6 @@ class Collection extends ParanoidModel<
       ownerId: user.id,
       permission: null,
     });
-
-    // The owner membership is created without hooks, so clear the cache here.
-    await afterCommit(transaction, () =>
-      CacheHelper.removeData(RedisPrefixHelper.getUserCollectionIdsKey(user.id))
-    );
 
     return this.findByPk(collection.id, {
       userId: user.id,

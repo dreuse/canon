@@ -1,9 +1,11 @@
+import * as Y from "yjs";
 import { Node } from "prosemirror-model";
 import { prosemirrorToYDoc } from "y-prosemirror";
 import { schema } from "@server/editor";
 import { createContext } from "@server/context";
 import { Document, Event, Revision } from "@server/models";
 import { sequelize } from "@server/storage/database";
+import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import { buildDocument, buildUser } from "@server/test/factories";
 import documentCollaborativeUpdater from "./documentCollaborativeUpdater";
 
@@ -94,6 +96,30 @@ describe("documentCollaborativeUpdater", () => {
     );
   });
 
+  it("persists when the stored editor version is invalid", async () => {
+    const user = await buildUser();
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+      editorVersion: "invalid",
+    });
+    const { revisionCount } = document;
+
+    await documentCollaborativeUpdater({
+      documentId: document.id,
+      ydoc: buildYDoc([
+        { type: "paragraph", content: [{ type: "text", text: "Updated" }] },
+      ]),
+      collaborators: { ids: [user.id] },
+      isLastConnection: true,
+      clientVersion: "2.0.0",
+    });
+
+    await document.reload();
+    expect(document.editorVersion).toEqual("2.0.0");
+    expect(document.revisionCount).toEqual(revisionCount + 1);
+  });
+
   it("does not persist when content is unchanged", async () => {
     const user = await buildUser();
     const content = [
@@ -122,6 +148,61 @@ describe("documentCollaborativeUpdater", () => {
 
     await document.reload();
     expect(document.updatedAt).toEqual(updatedAt);
+  });
+
+  it("keeps an API update that committed after the snapshot", async () => {
+    const user = await buildUser();
+    const paragraph = (text: string) => ({
+      type: "paragraph",
+      content: [{ type: "text", text }],
+    });
+    const initial = buildYDoc([paragraph("A"), paragraph("B")]);
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    await document.update({
+      state: Buffer.from(Y.encodeStateAsUpdate(initial)),
+    });
+
+    // The collaboration server takes a snapshot and an editor types in A.
+    const snapshot = new Y.Doc();
+    Y.applyUpdate(snapshot, Y.encodeStateAsUpdate(initial));
+    const fragment = snapshot.getXmlFragment("default");
+    const first = fragment.get(0) as Y.XmlElement;
+    (first.get(0) as Y.XmlText).insert(1, " typed");
+
+    // An API update to B commits before the snapshot is persisted.
+    DocumentHelper.applyToState(
+      document,
+      Node.fromJSON(schema, {
+        type: "doc",
+        content: [paragraph("A"), paragraph("B changed")],
+      })
+    );
+    await document.save();
+
+    await documentCollaborativeUpdater({
+      documentId: document.id,
+      ydoc: snapshot,
+      collaborators: { ids: [user.id] },
+      isLastConnection: true,
+      clientVersion: null,
+    });
+
+    await document.reload();
+    const texts = document.content?.content?.map(
+      (node) => node.content?.[0]?.text
+    );
+    expect(texts).toEqual(["A typed", "B changed"]);
+
+    const { state } = await Document.unscoped().findByPk(document.id, {
+      attributes: ["state"],
+      rejectOnEmpty: true,
+    });
+    const stored = new Y.Doc();
+    Y.applyUpdate(stored, state!);
+    expect(stored.getXmlFragment("default").toString()).toContain("B changed");
   });
 
   it.each(["single", "multiple"])(

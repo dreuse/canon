@@ -32,6 +32,7 @@ async function documentMover(
 ): Promise<Result> {
   const { user } = ctx.state.auth;
   const { transaction } = ctx.state;
+  await Document.lockForStructureChange(document, transaction);
 
   const collectionChanged = collectionId !== document.collectionId;
   const previousCollectionId = document.collectionId;

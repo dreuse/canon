@@ -723,3 +723,17 @@ describe("#archiveWithCtx", () => {
     expect(otherDocument.archivedAt).toBeNull();
   });
 });
+
+describe("#collectionIds cache", () => {
+  it("should include a new collection for its creator straight away", async () => {
+    const user = await buildUser();
+    await user.collectionIds();
+
+    const collection = await buildCollection({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+
+    expect(await user.collectionIds()).toContain(collection.id);
+  });
+});

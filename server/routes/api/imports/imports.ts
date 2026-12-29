@@ -2,12 +2,12 @@ import Router from "@koa/router";
 import { randomUUID } from "node:crypto";
 import { truncate } from "es-toolkit/compat";
 import type { WhereOptions } from "sequelize";
-import type { IntegrationType } from "@shared/types";
-import { ImportState, UserRole } from "@shared/types";
+import { ImportState, IntegrationType, UserRole } from "@shared/types";
 import { ImportValidation } from "@shared/validations";
 import auth from "@server/middlewares/authentication";
 import { rateLimiter } from "@server/middlewares/rateLimiter";
 import { transaction } from "@server/middlewares/transaction";
+import { ValidationError } from "@server/errors";
 import validate from "@server/middlewares/validate";
 import { Attachment, Collection, Document, Integration } from "@server/models";
 import Import from "@server/models/Import";
@@ -15,7 +15,7 @@ import { authorize } from "@server/policies";
 import { presentImport, presentPolicies } from "@server/presenters";
 import type { APIContext } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
-import pagination from "../middlewares/pagination";
+import pagination, { stableOrder } from "../middlewares/pagination";
 import * as T from "./schema";
 
 const router = new Router();
@@ -114,6 +114,13 @@ router.post(
     });
     authorize(user, "read", integration);
 
+    if (
+      integration.type !== IntegrationType.Import ||
+      integration.service !== body.service
+    ) {
+      throw ValidationError("Integration does not match the import service");
+    }
+
     const name = integration.settings.externalWorkspace.name;
 
     const importModel = await Import.createWithCtx(ctx, {
@@ -158,7 +165,7 @@ router.post(
       // oxlint-disable-next-line @typescript-eslint/no-explicit-any
       Import.findAll<Import<any>>({
         where,
-        order: [[sort, direction]],
+        order: stableOrder(sort, direction),
         offset: ctx.state.pagination.offset,
         limit: ctx.state.pagination.limit,
       }),

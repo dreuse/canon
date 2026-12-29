@@ -23,7 +23,7 @@ import {
   ShareSubscription,
 } from "@server/models";
 import ShareSubscriptionHelper from "@server/models/helpers/ShareSubscriptionHelper";
-import { authorize, cannot } from "@server/policies";
+import { authorize, authorizeScope, cannot } from "@server/policies";
 import {
   presentShare,
   presentPolicies,
@@ -36,7 +36,7 @@ import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { getTeamFromContext } from "@server/utils/passport";
 import { QueryHelper } from "@server/storage/QueryHelper";
 import { navigationNodeToSitemap } from "@server/utils/sitemap";
-import pagination from "../middlewares/pagination";
+import pagination, { stableOrder } from "../middlewares/pagination";
 import * as T from "./schema";
 import {
   loadPublicShare,
@@ -105,7 +105,7 @@ router.post(
         data: {
           shares: [
             presentShare(share, {
-              isAdmin: user?.isAdmin ?? false,
+              isAdmin: !!user?.isAdmin && user.teamId === share.teamId,
               isPublic: cannot(user, "read", share),
             }),
           ],
@@ -171,9 +171,18 @@ router.post(
       "$collection.teamId$": user.teamId,
     };
 
-    const documentWhere: WhereAttributeHash<Share> = {
+    const documentWhere: WhereAttributeHash<Share> & {
+      [Op.or]?: WhereOptions<Share>[];
+    } = {
       "$document.teamId$": user.teamId,
-      "$document.collectionId$": collectionIds,
+      [Op.or]: [
+        { "$document.collectionId$": collectionIds },
+        // Drafts without a collection can be shared publicly too.
+        {
+          "$document.collectionId$": null,
+          ...(user.isAdmin ? {} : { "$document.createdById$": user.id }),
+        },
+      ],
     };
 
     if (query) {
@@ -214,7 +223,8 @@ router.post(
         {
           // Memberships are needed to compute the share policies.
           model: Document.scope([
-            "defaultScope",
+            "withDrafts",
+            "withoutContent",
             { method: ["withMembership", user.id] },
           ]),
           required: false,
@@ -238,7 +248,7 @@ router.post(
     const [shares, total] = await Promise.all([
       Share.unscoped().findAll({
         ...options,
-        order: [[sort, direction]],
+        order: stableOrder(sort, direction),
         offset: ctx.state.pagination.offset,
         limit: ctx.state.pagination.limit,
       }),
@@ -295,6 +305,8 @@ router.post(
       throw NotFoundError();
     }
 
+    authorizeShareScope(ctx, !!collection);
+
     if (document) {
       authorize(user, "read", document);
     }
@@ -302,10 +314,10 @@ router.post(
       authorize(user, "read", collection);
     }
 
-    const [share] = await Share.findOrCreateWithCtx(ctx, {
+    const [share, created] = await Share.findOrCreateWithCtx(ctx, {
       where: {
-        collectionId: collectionId ?? null,
-        documentId: documentId ?? null,
+        collectionId: collection?.id ?? null,
+        documentId: document?.id ?? null,
         teamId: user.teamId,
         revokedAt: null,
       },
@@ -323,6 +335,22 @@ router.post(
       },
     });
 
+    share.team = user.team;
+    share.collection = collection;
+    share.document = document;
+
+    // Defaults only apply to new rows, so publish an existing share explicitly.
+    if (!created && published && !share.published) {
+      authorize(user, "share", user.team);
+      authorize(user, "update", share);
+      share.published = true;
+      share.includeChildDocuments = true;
+      if (expiresAt !== undefined) {
+        share.expiresAt = expiresAt;
+      }
+      await share.saveWithCtx(ctx);
+    }
+
     if (share.published) {
       authorize(user, "share", user.team);
       if (document) {
@@ -333,10 +361,10 @@ router.post(
       }
     }
 
-    share.team = user.team;
-    share.user = user;
-    share.collection = collection;
-    share.document = document;
+    // An existing share already loads its creator through the default scope.
+    if (created) {
+      share.user = user;
+    }
 
     ctx.body = {
       data: presentShare(share),
@@ -374,6 +402,7 @@ router.post(
     }).findByPk(id);
 
     authorize(user, "update", share);
+    authorizeShareScope(ctx, !!share.collectionId);
 
     // Publishing a share includes child documents unless specified otherwise.
     if (published) {
@@ -608,6 +637,20 @@ router.get(
     ctx.redirect(`${redirectUrl}?notice=${QueryNotices.Subscribed}`);
   }
 );
+
+/**
+ * Checks that the request credential is scoped to read the content a share exposes.
+ *
+ * @param ctx the request context.
+ * @param isCollection whether the share is for a collection.
+ * @throws AuthorizationError if the credential cannot read the shared content.
+ */
+const authorizeShareScope = (ctx: APIContext, isCollection: boolean) => {
+  authorizeScope(ctx, "/api/documents.info");
+  if (isCollection) {
+    authorizeScope(ctx, "/api/collections.info");
+  }
+};
 
 /**
  * Marks the share subscription in the request as unsubscribed, if the token is

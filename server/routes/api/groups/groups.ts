@@ -120,10 +120,9 @@ router.post(
 
       where = {
         ...where,
-        id: {
-          ...(where.id as object),
-          [source === "manual" ? Op.notIn : Op.in]: sourceGroupIds,
-        },
+        [Op.and]: [
+          { id: { [source === "manual" ? Op.notIn : Op.in]: sourceGroupIds } },
+        ],
       };
     }
 
@@ -150,6 +149,7 @@ router.post(
                 direction,
               ]
             : [sort, direction],
+          ["id", direction],
         ],
         offset: ctx.state.pagination.offset,
         limit: ctx.state.pagination.limit,

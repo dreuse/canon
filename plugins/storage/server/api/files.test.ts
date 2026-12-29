@@ -9,6 +9,7 @@ import env from "@server/env";
 import AttachmentHelper, {
   Buckets,
 } from "@server/models/helpers/AttachmentHelper";
+import { Attachment } from "@server/models";
 import FileStorage from "@server/storage/files";
 import {
   buildApiKey,
@@ -60,13 +61,15 @@ describe("#files.create", () => {
     expect(res.status).toEqual(403);
   });
 
-  it("should fail with status 401 if file exists on disk", async () => {
+  it("should fail with status 400 and keep the existing file if file exists on disk", async () => {
     const user = await buildUser();
     const fileName = "images.docx";
     const attachment = await buildAttachment(
       {
         userId: user.id,
         teamId: user.teamId,
+        // Smaller than the upload, so the size check would destroy the file if it ran first.
+        size: 100,
         contentType:
           "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       },
@@ -93,6 +96,10 @@ describe("#files.create", () => {
       body: form,
     });
     expect(res.status).toEqual(400);
+    expect(
+      existsSync(path.join(env.FILE_STORAGE_LOCAL_ROOT_DIR, attachment.key))
+    ).toBe(true);
+    expect(await Attachment.findByPk(attachment.id)).not.toBeNull();
   });
 
   it("should fail with status 400 if uploaded file exceeds declared size", async () => {
@@ -317,6 +324,14 @@ describe("#files.get", () => {
     const key = path.join("uploads", user.id, crypto.randomUUID(), fileName);
     const res = await server.get(`/api/files.get?key=${key}`);
     expect(res.status).toEqual(404);
+  });
+
+  it("should not allow the error response to be cached when the file is missing", async () => {
+    const attachment = await buildAttachment({ acl: "public-read" });
+    const res = await server.get(`/api/files.get?key=${attachment.key}`);
+
+    expect(res.status).toEqual(404);
+    expect(res.headers.get("Cache-Control")).toEqual("no-store");
   });
 
   it("should fail with status 400 bad request if key is invalid", async () => {
@@ -695,5 +710,6 @@ describe("#files.get byte ranges", () => {
     expect(res.headers.get("Content-Range")).toEqual(
       `bytes */${content.length}`
     );
+    expect(res.headers.get("Cache-Control")).toBeNull();
   });
 });

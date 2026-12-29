@@ -4,7 +4,7 @@ import type { Includeable, InferAttributes, WhereOptions } from "sequelize";
 import { Op, Sequelize } from "sequelize";
 import { UserRole } from "@shared/types";
 import { EventHelper } from "@shared/utils/EventHelper";
-import { InternalError } from "@server/errors";
+import { InternalError, ValidationError } from "@server/errors";
 import auth from "@server/middlewares/authentication";
 import { rateLimiter } from "@server/middlewares/rateLimiter";
 import validate from "@server/middlewares/validate";
@@ -13,7 +13,7 @@ import { authorize } from "@server/policies";
 import { presentEvent } from "@server/presenters";
 import type { APIContext } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
-import pagination from "../middlewares/pagination";
+import pagination, { stableOrder } from "../middlewares/pagination";
 import * as T from "./schema";
 
 const router = new Router();
@@ -169,7 +169,10 @@ router.post(
         : EventHelper.ACTIVITY_EVENTS;
     }
 
-    if (name && (where.name as string[]).includes(name)) {
+    if (name !== undefined) {
+      if (!(where.name as string[]).includes(name)) {
+        throw ValidationError("name: Must be a known event name");
+      }
       where.name = name;
     }
 
@@ -215,7 +218,7 @@ router.post(
 
     const loadedEvents = await Event.findAll({
       where,
-      order: [[sort, direction]],
+      order: stableOrder(sort, direction),
       include: [
         {
           model: User,

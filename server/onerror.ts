@@ -24,6 +24,12 @@ import type { AppContext } from "@server/types";
 
 let errorHtmlCache: Buffer | undefined;
 
+interface RequestError extends Error {
+  status?: number;
+  id?: string;
+  isReportable?: boolean;
+}
+
 export default function onerror(app: Koa) {
   // oxlint-disable-next-line @typescript-eslint/no-explicit-any
   app.context.onerror = function (this: AppContext, err: any) {
@@ -62,32 +68,7 @@ export default function onerror(app: Koa) {
       err = InvalidRequestError("Request body could not be decompressed");
     }
 
-    // Push only errors explicitly marked for Sentry reporting.
-    // For unknown errors without isReportable property, report them as well
-    // to ensure we don't miss unexpected errors.
-    const shouldReport =
-      err.isReportable === true ||
-      (err.isReportable !== false &&
-        (typeof err.status !== "number" ||
-          !http.STATUS_CODES[err.status] ||
-          err.status === 500));
-
-    // Errors raised by the application describe an expected condition, so their
-    // status and message are safe to send even when they are also reported.
-    const isKnownError =
-      typeof err.id === "string" && err.id !== "internal_error";
-
-    if (shouldReport) {
-      requestErrorHandler(err, this);
-
-      if (!isKnownError) {
-        if (env.ENVIRONMENT === "test") {
-          // oxlint-disable-next-line no-console
-          console.error(err);
-        }
-        err = InternalError();
-      }
-    }
+    err = reportRequestError(err, this);
 
     const headerSent = this.headerSent || !this.writable;
 
@@ -104,6 +85,7 @@ export default function onerror(app: Koa) {
       return;
     }
 
+    this.set("Cache-Control", "no-store");
     this.set(err.headers);
     this.status = err.status;
     this.type = this.accepts("json", "html") || "json";
@@ -117,7 +99,7 @@ export default function onerror(app: Koa) {
     } else {
       this.body = JSON.stringify({
         ok: false,
-        error: snakeCase(err.id),
+        error: getErrorCode(err),
         status: Number(err.status),
         message: String(err.message || err.name),
         data: err.errorData ?? undefined,
@@ -128,6 +110,74 @@ export default function onerror(app: Koa) {
   };
 
   return app;
+}
+
+/**
+ * Reports an unexpected request error to Sentry and hides its details from the
+ * client, unless it is a known application error.
+ *
+ * @param err the error raised while handling the request.
+ * @param ctx the request context.
+ * @returns the error to send to the client.
+ */
+export function reportRequestError(
+  err: RequestError,
+  ctx: AppContext
+): RequestError {
+  // Push only errors explicitly marked for Sentry reporting.
+  // For unknown errors without isReportable property, report them as well
+  // to ensure we don't miss unexpected errors.
+  const shouldReport =
+    err.isReportable === true ||
+    (err.isReportable !== false &&
+      (typeof err.status !== "number" ||
+        !http.STATUS_CODES[err.status] ||
+        err.status === 500));
+
+  // Errors raised by the application describe an expected condition, so their
+  // status and message are safe to send even when they are also reported.
+  const isKnownError =
+    typeof err.id === "string" && err.id !== "internal_error";
+
+  if (shouldReport) {
+    requestErrorHandler(err, ctx);
+
+    if (!isKnownError) {
+      if (env.ENVIRONMENT === "test") {
+        // oxlint-disable-next-line no-console
+        console.error(err);
+      }
+      err = InternalError();
+    }
+  }
+
+  return err;
+}
+
+/** Codes from `errors.ts` for statuses whose standard name does not match them. */
+const errorCodeByStatus: Record<number, string> = {
+  400: "invalid_request",
+  401: "authentication_required",
+  403: "authorization_error",
+  429: "rate_limit_exceeded",
+  500: "internal_error",
+};
+
+/**
+ * Returns the error code to send to the client. Errors raised by libraries have
+ * no id, so their code is derived from the status.
+ *
+ * @param err the error to send to the client.
+ * @returns the error code, never empty.
+ */
+function getErrorCode(err: RequestError): string {
+  const status = err.status ?? 500;
+  return (
+    snakeCase(err.id) ||
+    errorCodeByStatus[status] ||
+    snakeCase(http.STATUS_CODES[status]) ||
+    "internal_error"
+  );
 }
 
 /**

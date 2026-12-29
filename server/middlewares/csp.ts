@@ -146,20 +146,23 @@ export default function createCSPMiddleware(options?: CSPOptions) {
       // allow additional sources for the response, see `allowScriptSrc` and
       // `allowStyleSrc`.
       if (!ctx.res.headersSent) {
+        // The Host header is untrusted. Koa returns an empty URL when it is invalid.
+        const { host } = ctx.request.URL;
+
         // The service worker is served from the same origin as the document,
         // which may be a custom domain that is not present in scriptSrc.
         const directives = {
           baseUri: ["'none'"],
           defaultSrc,
           styleSrc: uniq([...styleSrc, ...(ctx.state.cspStyleSrc as string[])]),
-          fontSrc: uniq([...fontSrc, `${ctx.host}/static/`]),
+          fontSrc: uniq([...fontSrc, ...(host ? [`${host}/static/`] : [])]),
           scriptSrc: uniq([
             ...scriptSrc,
             // Allow the service worker to importScripts the workbox runtime,
             // which is served under /static on the document host.. Scoped to
             // the /static path so only immutable build assets are permitted,
             // not ugc served elsewhere on the same origin.
-            `${ctx.host}/static/`,
+            ...(host ? [`${host}/static/`] : []),
             ...(options?.extraScriptSrc ?? []),
             ...(ctx.state.cspScriptSrc as string[]),
             env.DEVELOPMENT_UNSAFE_INLINE_CSP

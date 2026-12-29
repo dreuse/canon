@@ -39,6 +39,7 @@ import {
   BelongsToMany,
   Unique,
   AfterUpdate,
+  BeforeDestroy,
   IsFloat,
 } from "sequelize-typescript";
 import isUUID from "validator/lib/isUUID";
@@ -52,11 +53,14 @@ import type {
   SourceMetadata,
 } from "@shared/types";
 import { DocumentPreferenceDefaults } from "@shared/constants";
+import { withTrailingNode } from "@shared/editor/lib/trailingNode";
+import { toError } from "@shared/utils/error";
 import { ProsemirrorHelper } from "@shared/utils/ProsemirrorHelper";
 import { UrlHelper } from "@shared/utils/UrlHelper";
 import slugify from "@server/utils/slugify";
 import { DeprecationValidation, DocumentValidation } from "@shared/validations";
 import { InvalidRequestError, ValidationError } from "@server/errors";
+import Logger from "@server/logging/Logger";
 import { afterCommit } from "@server/storage/transaction";
 import { CacheHelper } from "@server/utils/CacheHelper";
 import { RedisPrefixHelper } from "@server/utils/RedisPrefixHelper";
@@ -68,6 +72,7 @@ import Group from "./Group";
 import GroupMembership from "./GroupMembership";
 import GroupUser from "./GroupUser";
 import Import from "./Import";
+import Pin from "./Pin";
 import Relationship from "./Relationship";
 import Revision from "./Revision";
 import Share from "./Share";
@@ -668,11 +673,29 @@ class Document extends ArchivableModel<
     if (model.changed("state") && ctx.auth?.user?.id) {
       const actorId = ctx.auth.user.id;
       const notify = async () => {
-        await APIUpdateExtension.notifyUpdate(model.id, actorId);
+        try {
+          await APIUpdateExtension.notifyUpdate(model.id, actorId);
+        } catch (err) {
+          // the change is committed, so a failed notification must not fail the request
+          Logger.error("Failed to notify collaboration server", toError(err), {
+            documentId: model.id,
+          });
+        }
       };
 
       void afterCommit(ctx.transaction, notify);
     }
+  }
+
+  @BeforeDestroy
+  static async deletePins(model: Document, ctx: APIContext["context"]) {
+    const options = {
+      ...ctx,
+      where: { documentId: model.id },
+      individualHooks: true,
+      event: { publish: true },
+    };
+    await Pin.destroy(options);
   }
 
   // associations
@@ -1083,6 +1106,37 @@ class Document extends ArchivableModel<
     });
   }
 
+  /**
+   * Locks the document row and reloads the attributes that place it in a
+   * collection structure. Call it before the document is changed.
+   *
+   * @param document the document to lock.
+   * @param transaction the transaction to hold the lock in.
+   * @returns the document.
+   */
+  static async lockForStructureChange(
+    document: Document,
+    transaction?: Transaction
+  ): Promise<Document> {
+    // FOR UPDATE, not NO KEY UPDATE, so that it waits for a child insert.
+    const locked = await this.unscoped().findOne({
+      attributes: [
+        "collectionId",
+        "parentDocumentId",
+        "publishedAt",
+        "archivedAt",
+      ],
+      where: { id: document.id },
+      transaction,
+      lock: transaction
+        ? { level: transaction.LOCK.UPDATE, of: this }
+        : undefined,
+      paranoid: false,
+      rejectOnEmpty: true,
+    });
+    return document.set(locked.get(), { raw: true });
+  }
+
   // instance methods
 
   /**
@@ -1151,10 +1205,13 @@ class Document extends ArchivableModel<
       throw new Error("Revision does not belong to this document");
     }
 
-    this.content = revision.content;
+    // match the editor's normalized form so open editors do not repair it
+    const doc = withTrailingNode(DocumentHelper.toProsemirror(revision));
+    this.content = doc.toJSON();
     this.text = await DocumentHelper.toMarkdown(revision, {
       includeTitle: false,
     });
+    DocumentHelper.applyToState(this, doc);
     this.title = revision.title;
     this.icon = revision.icon;
     this.color = revision.color;
@@ -1321,13 +1378,21 @@ class Document extends ArchivableModel<
       this.collectionId = collectionId;
     }
 
-    // A parent outside the destination collection is stale, so publish at the root.
+    // A parent that is not published in the destination collection is stale, so publish at the root.
     if (this.parentDocumentId && this.collectionId) {
-      const parentDocument = await Document.unscoped().findByPk(
-        this.parentDocumentId,
-        { attributes: ["collectionId"], transaction }
-      );
-      if (parentDocument?.collectionId !== this.collectionId) {
+      const parentDocument = await Document.unscoped().findOne({
+        attributes: ["collectionId", "publishedAt", "archivedAt"],
+        where: { id: this.parentDocumentId },
+        transaction,
+        lock: transaction
+          ? { level: transaction.LOCK.KEY_SHARE, of: Document }
+          : undefined,
+      });
+      if (
+        !parentDocument?.publishedAt ||
+        parentDocument.archivedAt ||
+        parentDocument.collectionId !== this.collectionId
+      ) {
         this.parentDocumentId = null;
       }
     }
@@ -1399,6 +1464,8 @@ class Document extends ArchivableModel<
    * @throws if the document has child documents.
    */
   unpublishWithCtx = async (ctx: APIContext, options: { detach: boolean }) => {
+    await Document.lockForStructureChange(this, ctx.state.transaction);
+
     // If the document is already a draft then calling unpublish should act like save
     if (!this.publishedAt) {
       return this.save();
@@ -1470,6 +1537,8 @@ class Document extends ArchivableModel<
   // to the archived area, where it can be subsequently restored.
   archiveWithCtx = async (ctx: APIContext) => {
     const { transaction } = ctx.state;
+    await Document.lockForStructureChange(this, transaction);
+
     const collection = this.collectionId
       ? await Collection.findByPk(this.collectionId, {
           includeDocumentStructure: true,
@@ -1503,8 +1572,8 @@ class Document extends ArchivableModel<
         })
       : undefined;
 
-    // check to see if the documents parent hasn't been archived also
-    // If it has then restore the document to the collection root.
+    // If the parent is not an active, published document in the destination
+    // collection then restore the document to the collection root.
     if (this.parentDocumentId) {
       const parent = await (this.constructor as typeof Document).findOne({
         where: {
@@ -1512,7 +1581,11 @@ class Document extends ArchivableModel<
         },
         transaction,
       });
-      if (parent?.isDraft || !parent?.isActive) {
+      if (
+        parent?.isDraft ||
+        !parent?.isActive ||
+        parent.collectionId !== collectionId
+      ) {
         this.parentDocumentId = null;
       }
     }

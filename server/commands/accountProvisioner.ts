@@ -114,6 +114,12 @@ async function accountProvisioner(
     });
 
     if (!authenticationProvider) {
+      if (!authenticationProviderParams.providerId) {
+        throw InvalidAuthenticationError(
+          "A personal account cannot be used to connect a sign-in provider"
+        );
+      }
+
       await team.$create<AuthenticationProvider>(
         "authenticationProvider",
         authenticationProviderParams

@@ -10,6 +10,7 @@ import AuthenticationHelper from "@shared/helpers/AuthenticationHelper";
 import { UrlHelper } from "@shared/utils/UrlHelper";
 import { DeprecationValidation } from "@shared/validations";
 import {
+  authorizeScope,
   success,
   error,
   getActorFromContext,
@@ -59,7 +60,7 @@ export function collectionTools(server: McpServer, scopes: string[]) {
           openWorldHint: false,
           readOnlyHint: true,
         },
-        inputSchema: z.object({
+        inputSchema: z.strictObject({
           query: optionalString().describe(
             "An optional search query to filter collections by name."
           ),
@@ -183,7 +184,7 @@ export function collectionTools(server: McpServer, scopes: string[]) {
           openWorldHint: false,
           readOnlyHint: false,
         },
-        inputSchema: z.object({
+        inputSchema: z.strictObject({
           name: z.string().describe("The name of the collection."),
           description: z
             .string()
@@ -246,7 +247,7 @@ export function collectionTools(server: McpServer, scopes: string[]) {
           openWorldHint: false,
           readOnlyHint: false,
         },
-        inputSchema: z.object({
+        inputSchema: z.strictObject({
           id: z
             .string()
             .describe("The unique identifier of the collection to update."),
@@ -328,14 +329,14 @@ export function collectionTools(server: McpServer, scopes: string[]) {
       {
         title: "Delete collection",
         description:
-          "Deletes a collection by its ID. Non-archived documents within the collection will also be deleted. Set archive to true to archive the collection instead of deleting it.",
+          "Deletes a collection by its ID. Published documents within the collection, including archived ones, will be moved to the trash. Set archive to true to archive the collection instead of deleting it.",
         annotations: {
           destructiveHint: true,
           idempotentHint: false,
           openWorldHint: false,
           readOnlyHint: false,
         },
-        inputSchema: z.object({
+        inputSchema: z.strictObject({
           id: z
             .string()
             .describe("The unique identifier of the collection to delete."),
@@ -359,6 +360,10 @@ export function collectionTools(server: McpServer, scopes: string[]) {
         "delete_collection",
         async ({ id, archive, reason }, context) => {
           try {
+            if (archive) {
+              authorizeScope("collections.archive", scopes);
+            }
+
             const ctx = buildAPIContext(context);
             const { user } = ctx.state.auth;
 

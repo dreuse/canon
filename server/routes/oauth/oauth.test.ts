@@ -137,6 +137,24 @@ describe("#oauth.register", () => {
     });
   });
 
+  it("should accept a client_name that contains a URL", async () => {
+    const res = await server.post("/oauth/register", {
+      body: {
+        client_name: "DCR config for Client (https://example.com/mcp)",
+        redirect_uris: ["https://example.com/callback"],
+      },
+      headers: {
+        host: `${subdomain}.outline.dev`,
+      },
+    });
+
+    expect(res.status).toEqual(201);
+    const body = await res.json();
+    expect(body.client_name).toEqual(
+      "DCR config for Client (https://example.com/mcp)"
+    );
+  });
+
   it("should accept registration without client_name", async () => {
     const res = await server.post("/oauth/register", {
       body: {
@@ -292,6 +310,7 @@ describe("#oauth.register", () => {
     });
 
     expect(res.status).toEqual(404);
+    expect((await res.json()).error).toEqual("invalid_request");
   });
 });
 
@@ -728,6 +747,7 @@ describe("POST /oauth/authorize", () => {
 
     expect(res.status).toEqual(403);
     expect(res.headers.get("location")).toBeNull();
+    expect((await res.json()).error).toEqual("access_denied");
   });
 
   it("should issue an authorization code for a session", async () => {

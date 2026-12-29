@@ -181,7 +181,10 @@ class Comment extends ParanoidModel<
     const { rows: comments, count: total } = await this.findAndCountAll({
       where: { [Op.and]: and },
       include,
-      order: [[sort, direction]],
+      order: [
+        [sort, direction],
+        ["id", direction],
+      ],
       offset,
       limit,
     });

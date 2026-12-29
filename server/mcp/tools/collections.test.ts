@@ -1,7 +1,9 @@
 import { DeprecationValidation } from "@shared/validations";
 import { Collection } from "@server/models";
 import {
+  buildAdmin,
   buildCollection,
+  buildOAuthAuthentication,
   buildPersonalCollection,
   buildUser,
 } from "@server/test/factories";
@@ -262,6 +264,57 @@ describe.each([false, true])("delete_collection with archive=%s", (archive) => {
 });
 
 describe("delete_collection", () => {
+  it("requires the archive scope to archive a collection", async () => {
+    const user = await buildAdmin();
+    const collection = await buildCollection({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    await buildCollection({ teamId: user.teamId });
+    const auth = await buildOAuthAuthentication({
+      user,
+      scope: ["/api/collections.delete"],
+    });
+
+    const res = await callMcpTool(
+      server,
+      auth.accessToken!,
+      "delete_collection",
+      { id: collection.id, archive: true }
+    );
+
+    expect(res?.result?.isError).toBe(true);
+    expect(res?.result?.content?.[0]?.text).toContain(
+      "Access token does not have access to this resource"
+    );
+    await collection.reload();
+    expect(collection.archivedAt).toBeNull();
+  });
+
+  it("archives a collection with the archive scope", async () => {
+    const user = await buildAdmin();
+    const collection = await buildCollection({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    await buildCollection({ teamId: user.teamId });
+    const auth = await buildOAuthAuthentication({
+      user,
+      scope: ["/api/collections.delete", "/api/collections.archive"],
+    });
+
+    const res = await callMcpTool(
+      server,
+      auth.accessToken!,
+      "delete_collection",
+      { id: collection.id, archive: true }
+    );
+
+    expect(res?.result?.isError).toBeFalsy();
+    await collection.reload();
+    expect(collection.archivedAt).not.toBeNull();
+  });
+
   it.each([undefined, null, "   "])(
     "preserves or clears the archive reason when deleting with reason %j",
     async (reason) => {

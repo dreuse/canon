@@ -32,7 +32,7 @@ import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { safeEqual } from "@server/utils/crypto";
 import { QueryHelper } from "@server/storage/QueryHelper";
 import { getDetailsForEmailUpdateToken } from "@server/utils/jwt";
-import pagination from "../middlewares/pagination";
+import pagination, { stableOrder } from "../middlewares/pagination";
 import * as T from "./schema";
 
 const router = new Router();
@@ -127,7 +127,7 @@ router.post(
         include: actor.isAdmin
           ? [{ association: "invitedBy", required: false }]
           : undefined,
-        order: [[sort, direction]],
+        order: stableOrder(sort, direction),
         offset: ctx.state.pagination.offset,
         limit: ctx.state.pagination.limit,
       }),
@@ -535,8 +535,10 @@ router.post(
       data: {
         sent: response.sent,
         unsent: response.unsent,
-        users: response.users.map((user) =>
-          presentUser(user, { includeEmail: !!can(user, "readEmail", user) })
+        users: response.users.map((invitee) =>
+          presentUser(invitee, {
+            includeEmail: !!can(user, "readEmail", invitee),
+          })
         ),
       },
     };

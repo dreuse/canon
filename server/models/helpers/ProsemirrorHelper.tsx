@@ -460,6 +460,43 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
   }
 
   /**
+   * Removes data that must not be included when the document is shown outside
+   * of the team, such as on a public share.
+   *
+   * @param doc The prosemirror document or JSON data.
+   * @returns The document data that is safe to show publicly.
+   */
+  static toPublic(doc: Node | ProsemirrorData): ProsemirrorData {
+    return this.removeMentionUserIds(this.removeMarks(doc, ["comment"]));
+  }
+
+  /**
+   * Removes the ids of users from mentions, the label of each is retained.
+   *
+   * @param doc The prosemirror document or JSON data.
+   * @returns The document data with user ids removed from mentions.
+   */
+  static removeMentionUserIds(doc: Node | ProsemirrorData): ProsemirrorData {
+    const json = "toJSON" in doc ? (doc.toJSON() as ProsemirrorData) : doc;
+
+    function removeMentionUserIdsInner(node: ProsemirrorData) {
+      // Node.toJSON shares attrs with the node, so replace them rather than mutate.
+      if (node.type === "mention" && node.attrs) {
+        const { actorId, ...attrs } = node.attrs;
+        node.attrs =
+          (attrs.type ?? MentionType.User) === MentionType.User
+            ? // The schema requires a value, so it cannot be omitted.
+              { ...attrs, modelId: null }
+            : attrs;
+      }
+      node.content?.forEach(removeMentionUserIdsInner);
+      return node;
+    }
+
+    return removeMentionUserIdsInner(json);
+  }
+
+  /**
    * Returns the document as a plain JSON object with attachment URLs signed.
    *
    * @param node The node to convert to JSON
@@ -793,18 +830,33 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
             `[data-language="mermaid"] pre code, [data-language="mermaidjs"] pre code`
           );
 
-          // Unwrap <pre> tags so the diagram source is the text of the element
-          for (const el of mermaidElements) {
-            const parent = el.parentNode as HTMLElement;
-            if (parent) {
-              while (el.firstChild) {
-                parent.insertBefore(el.firstChild, el);
+          if (mermaidElements.length) {
+            // Loaded lazily to keep the renderer off the startup path.
+            const { render } = await import("pele");
+            let index = 0;
+
+            for (const el of mermaidElements) {
+              const parent = el.parentElement;
+              if (!parent) {
+                continue;
               }
-              parent.removeChild(el);
-              parent.setAttribute("class", "mermaid");
+
+              try {
+                const { svg } = render(el.textContent ?? "", {
+                  fontFamily: light.fontFamily,
+                  fontFamilyMono: light.fontFamilyMono,
+                  // Unique per diagram so that marker ids do not collide.
+                  idPrefix: `pele-${index++}`,
+                });
+                parent.innerHTML = svg;
+                parent.setAttribute("class", "mermaid");
+              } catch (_err) {
+                // The source stays in place as a code block when it is invalid.
+              }
             }
           }
 
+          // Signals that the document is ready to be captured.
           const element = dom.window.document.createElement("script");
           element.setAttribute("type", "module");
 
@@ -812,24 +864,9 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
             element.setAttribute("nonce", options.cspNonce);
           }
 
-          // Inject the diagram renderer script
-          if (mermaidElements.length) {
-            element.innerHTML = `
-          import { renderAsync } from 'https://cdn.jsdelivr.net/npm/pele@1/dist/esm/lazy.js';
-          const diagrams = document.querySelectorAll(".mermaid");
-          const fontFamily = getComputedStyle(document.body).fontFamily;
-          await Promise.allSettled(Array.from(diagrams, async (diagram) => {
-            const { svg } = await renderAsync(diagram.textContent, { fontFamily });
-            diagram.innerHTML = svg;
-          }));
+          element.innerHTML = `
           window.status = "ready";
         `;
-          } else {
-            element.innerHTML = `
-          window.status = "ready";
-        `;
-          }
-
           dom.window.document.body.appendChild(element);
         }
 
@@ -1278,8 +1315,10 @@ export class ProsemirrorHelper extends SharedProsemirrorHelper {
       return doc;
     }
 
-    const timeoutPerImage = Math.floor(
-      Math.min(env.REQUEST_TIMEOUT / sources.length, 10000)
+    // A timeout of 0 disables it in fetch, so keep at least 1ms.
+    const timeoutPerImage = Math.max(
+      1,
+      Math.floor(Math.min(env.REQUEST_TIMEOUT / sources.length, 10000))
     );
 
     const urlToAttachment: Map<string, Attachment> = new Map();

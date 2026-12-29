@@ -280,6 +280,16 @@ router.post(
 
     const response = await job.finished();
     if ("error" in response) {
+      await sequelize.transaction(async (transaction) =>
+        attachment.destroyWithCtx(
+          createContext({
+            user: ctx.state.auth.user,
+            authType: ctx.state.auth.type,
+            ip: ctx.request.ip,
+            transaction,
+          })
+        )
+      );
       throw InvalidRequestError(response.error);
     }
 

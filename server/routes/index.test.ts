@@ -3,6 +3,7 @@ import { addMonths, subDays } from "date-fns";
 import {
   IntegrationService,
   IntegrationType,
+  MentionType,
   TeamPreference,
 } from "@shared/types";
 import { parseSessionsCookie } from "@shared/utils/sessions";
@@ -266,6 +267,46 @@ describe("/s/:id", () => {
     );
   });
 
+  it("should only include the name of mentioned users", async () => {
+    const modelId = randomUUID();
+    const actorId = randomUUID();
+    const documentId = randomUUID();
+    const mention = (type: MentionType, label: string, id: string) => ({
+      type: "mention",
+      attrs: { id: randomUUID(), type, label, modelId: id, actorId },
+    });
+    const document = await buildDocument({
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              mention(MentionType.User, "Alan Kay", modelId),
+              mention(MentionType.Document, "Roadmap", documentId),
+            ],
+          },
+        ],
+      },
+    });
+    const share = await buildShare({
+      documentId: document.id,
+      teamId: document.teamId,
+    });
+
+    const html = await server.get(`/s/${share.id}`, { headers: botHeaders });
+    const markdown = await server.get(`/s/${share.id}.md`);
+
+    for (const res of [html, markdown]) {
+      const body = await res.text();
+      expect(res.status).toEqual(200);
+      expect(body).toContain("@Alan Kay");
+      expect(body).toContain(`/doc/${documentId}`);
+      expect(body).not.toContain(modelId);
+      expect(body).not.toContain(actorId);
+    }
+  });
+
   it("should include child documents list in markdown when includeChildDocuments is true", async () => {
     const parent = await buildDocument();
     const child1 = await buildDocument({
@@ -474,11 +515,11 @@ describe("content security policy", () => {
 });
 
 describe("/locales/:lng.json", () => {
-  it("should serve the translation file for revalidation on every load", async () => {
+  it("should require revalidation before reusing a cached translation", async () => {
     const res = await server.get("/locales/en_US.json");
     expect(res.status).toEqual(200);
     expect(res.headers.get("content-type")).toContain("application/json");
-    expect(res.headers.get("cache-control")).toEqual("no-cache");
+    expect(res.headers.get("cache-control")).toEqual("public, no-cache");
     expect(res.headers.get("etag")).toBeTruthy();
     expect(res.headers.get("access-control-allow-origin")).toEqual("*");
     const body = await res.json();

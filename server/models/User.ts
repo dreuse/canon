@@ -9,7 +9,7 @@ import type {
   InferAttributes,
   InferCreationAttributes,
 } from "sequelize";
-import { QueryTypes, Op } from "sequelize";
+import { QueryTypes, Op, Sequelize } from "sequelize";
 import { type InstanceUpdateOptions } from "sequelize";
 import {
   Table,
@@ -805,6 +805,7 @@ class User extends ParanoidModel<
       where: {
         teamId: model.teamId,
         role: UserRole.Admin,
+        suspendedAt: null,
         id: {
           [Op.ne]: model.id,
         },
@@ -849,14 +850,18 @@ class User extends ParanoidModel<
     options: InstanceUpdateOptions<InferAttributes<User>>
   ) {
     const previousRole = model.previous("role");
-
-    if (
+    const isDemoted =
       model.changed("role") &&
-      previousRole === UserRole.Admin &&
-      UserRoleHelper.isRoleLower(model.role, UserRole.Admin)
-    ) {
-      // Shares the lock name with the deletion checks, so a demotion and a
-      // deletion cannot each count the other account as the remaining admin.
+      UserRoleHelper.isRoleLower(model.role, UserRole.Admin);
+    const isSuspended =
+      model.changed("suspendedAt") &&
+      !model.previous("suspendedAt") &&
+      !!model.suspendedAt;
+
+    if (previousRole === UserRole.Admin && (isDemoted || isSuspended)) {
+      // Shares the lock name with the deletion checks, so a demotion,
+      // suspension or deletion cannot each count the other account as the
+      // remaining admin.
       await LockHelper.acquire(
         model.sequelize,
         `users:${model.teamId}`,
@@ -867,6 +872,7 @@ class User extends ParanoidModel<
         where: {
           teamId: model.teamId,
           role: UserRole.Admin,
+          suspendedAt: null,
           id: {
             [Op.ne]: model.id,
           },
@@ -996,7 +1002,12 @@ class User extends ParanoidModel<
     return this.findOne({
       where: {
         teamId: ctx.state.auth.user.teamId,
-        email: email.trim().toLowerCase(),
+        [Op.and]: [
+          Sequelize.where(
+            Sequelize.fn("lower", Sequelize.col("email")),
+            email.trim().toLowerCase()
+          ),
+        ],
       },
       ...ctx.context,
     });

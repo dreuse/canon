@@ -721,6 +721,42 @@ describe("create_document", () => {
     expect(refused.map((res) => res?.result?.isError)).toEqual([true, true]);
   });
 
+  it("requires template read scope to create from a template", async () => {
+    const user = await buildUser();
+    const template = await buildTemplate({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const createOnly = await buildOAuthAuthentication({
+      user,
+      scope: ["documents:create"],
+    });
+    const withTemplates = await buildOAuthAuthentication({
+      user,
+      scope: ["documents:create", "templates:read"],
+    });
+    const input = { templateId: template.id, publish: false };
+
+    const denied = await callMcpTool(
+      server,
+      createOnly.accessToken!,
+      "create_document",
+      input
+    );
+    expect(denied?.result?.isError).toBe(true);
+    expect(
+      await Document.unscoped().count({ where: { templateId: template.id } })
+    ).toEqual(0);
+
+    const allowed = await callMcpTool(
+      server,
+      withTemplates.accessToken!,
+      "create_document",
+      input
+    );
+    expect(allowed?.result?.isError).not.toBe(true);
+  });
+
   it("does not allow a viewer to create a draft", async () => {
     const user = await buildViewer();
     const auth = await buildOAuthAuthentication({
@@ -778,6 +814,199 @@ describe("create_document", () => {
 });
 
 describe("update_document", () => {
+  it("requires the unpublish scope to unpublish a document", async () => {
+    const user = await buildUser();
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const auth = await buildOAuthAuthentication({
+      user,
+      scope: ["/api/documents.update"],
+    });
+
+    const res = await callMcpTool(
+      server,
+      auth.accessToken!,
+      "update_document",
+      {
+        id: document.id,
+        publish: false,
+      }
+    );
+
+    expect(res?.result?.isError).toBe(true);
+    expect(res?.result?.content?.[0]?.text).toContain(
+      "Access token does not have access to this resource"
+    );
+    await document.reload();
+    expect(document.publishedAt).not.toBeNull();
+  });
+
+  it("unpublishes a document with the unpublish scope", async () => {
+    const user = await buildUser();
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const auth = await buildOAuthAuthentication({
+      user,
+      scope: ["/api/documents.update", "/api/documents.unpublish"],
+    });
+
+    const res = await callMcpTool(
+      server,
+      auth.accessToken!,
+      "update_document",
+      {
+        id: document.id,
+        publish: false,
+      }
+    );
+
+    expect(res?.result?.isError).toBeFalsy();
+    const reloaded = await Document.unscoped().findByPk(document.id);
+    expect(reloaded?.publishedAt).toBeNull();
+  });
+
+  it.each([
+    { input: { findText: "original", text: "replacement" }, field: "findText" },
+    {
+      input: { editMode: "replace", findText: "original", text: "replacement" },
+      field: "findText",
+    },
+    {
+      input: { editMode: "replace", findText: " ", text: "replacement" },
+      field: "findText",
+    },
+    { input: { editMode: "patch", findText: "original" }, field: "text" },
+    { input: { editMode: "patch", text: "replacement" }, field: "findText" },
+    {
+      input: { editMode: "patch", findText: "", text: "replacement" },
+      field: "findText",
+    },
+    { input: { editMode: "append" }, field: "text" },
+    { input: { editMode: "append", text: "" }, field: "text" },
+    { input: { editMode: "prepend" }, field: "text" },
+    { input: { editMode: "prepend", text: "" }, field: "text" },
+  ])("rejects invalid edit parameters: $input", async ({ input, field }) => {
+    const { user, accessToken } = await buildOAuthUser();
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+      text: "original content",
+    });
+    const { title, text, revisionCount } = document;
+
+    const res = await callMcpTool(server, accessToken, "update_document", {
+      id: document.id,
+      title: "Must not change",
+      ...input,
+    });
+
+    expect(res?.result?.isError).toBe(true);
+    expect(res?.result?.content?.[0]?.text).toContain(field);
+    expect(res?.result?.content?.[0]?.text).toContain("editMode");
+
+    await document.reload();
+    expect(document.title).toEqual(title);
+    expect(document.text).toEqual(text);
+    expect(document.revisionCount).toEqual(revisionCount);
+  });
+
+  it("rejects unknown parameters without changing the document", async () => {
+    const { user, accessToken } = await buildOAuthUser();
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+      text: "original content",
+    });
+
+    const res = await callMcpTool(server, accessToken, "update_document", {
+      id: document.id,
+      mode: "append",
+      find: "original",
+      text: "replacement",
+    });
+
+    expect(res?.result?.isError).toBe(true);
+    expect(res?.result?.content?.[0]?.text).toContain(
+      'Unrecognized keys: "mode", "find"'
+    );
+
+    await document.reload();
+    expect(document.text).toEqual("original content");
+  });
+
+  it.each([undefined, "replace"])(
+    "allows an empty findText with editMode %s",
+    async (editMode) => {
+      const { user, accessToken } = await buildOAuthUser();
+      const document = await buildDocument({
+        teamId: user.teamId,
+        userId: user.id,
+        text: "original content",
+      });
+
+      const res = await callMcpTool(server, accessToken, "update_document", {
+        id: document.id,
+        editMode,
+        findText: "",
+        text: "replacement content",
+      });
+
+      expect(res?.result?.isError).toBeFalsy();
+      await document.reload();
+      expect(document.text).toEqual("replacement content");
+    }
+  );
+
+  it.each([
+    { editMode: "append", expected: "original contentadded content" },
+    { editMode: "prepend", expected: "added contentoriginal content" },
+  ])(
+    "allows findText with $editMode for REST parity",
+    async ({ editMode, expected }) => {
+      const { user, accessToken } = await buildOAuthUser();
+      const document = await buildDocument({
+        teamId: user.teamId,
+        userId: user.id,
+        text: "original content",
+      });
+
+      const res = await callMcpTool(server, accessToken, "update_document", {
+        id: document.id,
+        editMode,
+        findText: "original",
+        text: "added content",
+      });
+
+      expect(res?.result?.isError).toBeFalsy();
+      await document.reload();
+      expect(document.text).toEqual(expected);
+    }
+  );
+
+  it("allows empty patch text to delete the matched content", async () => {
+    const { user, accessToken } = await buildOAuthUser();
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+      text: "the original sentence",
+    });
+
+    const res = await callMcpTool(server, accessToken, "update_document", {
+      id: document.id,
+      editMode: "patch",
+      findText: "original ",
+      text: "",
+    });
+
+    expect(res?.result?.isError).toBeFalsy();
+    await document.reload();
+    expect(document.text).toEqual("the sentence");
+  });
+
   it("attributes Markdown mentions to the authenticated editor", async () => {
     const { user, accessToken } = await buildOAuthUser();
     const author = await buildUser({ teamId: user.teamId });
@@ -898,7 +1127,7 @@ describe("update_document", () => {
     expect(document.text).toContain("Updated content");
   });
 
-  it("returns the resulting content when patching", async () => {
+  it("does not return content when patching by default", async () => {
     const { user, accessToken } = await buildOAuthUser();
     const collection = await buildCollection({
       teamId: user.teamId,
@@ -916,6 +1145,36 @@ describe("update_document", () => {
       editMode: "patch",
       findText: "original",
       text: "patched",
+    });
+    const data = JSON.parse(res?.result?.content?.[0]?.text ?? "{}");
+
+    expect(res?.result?.isError).toBeUndefined();
+    expect(data.success).toBe(true);
+    expect(res?.result?.content?.length).toEqual(1);
+
+    await document.reload();
+    expect(document.text).toContain("the patched sentence");
+  });
+
+  it("returns the resulting content when includeContent is true", async () => {
+    const { user, accessToken } = await buildOAuthUser();
+    const collection = await buildCollection({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+      collectionId: collection.id,
+      text: "the original sentence",
+    });
+
+    const res = await callMcpTool(server, accessToken, "update_document", {
+      id: document.id,
+      editMode: "patch",
+      findText: "original",
+      text: "patched",
+      includeContent: true,
     });
 
     expect(res?.result?.isError).toBeUndefined();
@@ -1494,6 +1753,61 @@ describe.each([false, true])("delete_document with archive=%s", (archive) => {
 });
 
 describe("delete_document", () => {
+  it("requires the archive scope to archive a document", async () => {
+    const user = await buildUser();
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const auth = await buildOAuthAuthentication({
+      user,
+      scope: ["/api/documents.delete"],
+    });
+
+    const res = await callMcpTool(
+      server,
+      auth.accessToken!,
+      "delete_document",
+      {
+        id: document.id,
+        archive: true,
+      }
+    );
+
+    expect(res?.result?.isError).toBe(true);
+    expect(res?.result?.content?.[0]?.text).toContain(
+      "Access token does not have access to this resource"
+    );
+    await document.reload();
+    expect(document.archivedAt).toBeNull();
+  });
+
+  it("archives a document with the archive scope", async () => {
+    const user = await buildUser();
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const auth = await buildOAuthAuthentication({
+      user,
+      scope: ["/api/documents.delete", "/api/documents.archive"],
+    });
+
+    const res = await callMcpTool(
+      server,
+      auth.accessToken!,
+      "delete_document",
+      {
+        id: document.id,
+        archive: true,
+      }
+    );
+
+    expect(res?.result?.isError).toBeFalsy();
+    await document.reload();
+    expect(document.archivedAt).not.toBeNull();
+  });
+
   it.each([undefined, null, "   "])(
     "preserves or clears the archive reason when deleting with reason %j",
     async (reason) => {

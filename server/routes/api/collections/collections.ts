@@ -257,7 +257,7 @@ router.post(
     authorize(user, "read", group);
 
     let membership = await GroupMembership.findOneForUpdate(
-      { collectionId: id, groupId },
+      { collectionId: collection.id, groupId },
       { transaction }
     );
 
@@ -269,7 +269,7 @@ router.post(
     } else {
       membership = await GroupMembership.create(
         {
-          collectionId: id,
+          collectionId: collection.id,
           groupId,
           permission: permission ?? CollectionPermission.ReadWrite,
           createdById: user.id,
@@ -344,7 +344,7 @@ router.post(
     authorize(user, "read", collection);
 
     let where: WhereOptions<GroupMembership> = {
-      collectionId: id,
+      collectionId: collection.id,
     };
     let groupWhere;
 
@@ -413,7 +413,7 @@ router.post(
     authorize(actor, "read", user);
 
     let membership = await UserMembership.findOneForUpdate(
-      { collectionId: id, userId },
+      { collectionId: collection.id, userId },
       { transaction }
     );
 
@@ -425,7 +425,7 @@ router.post(
     } else {
       membership = await UserMembership.create(
         {
-          collectionId: id,
+          collectionId: collection.id,
           userId,
           permission: permission || user.defaultCollectionPermission,
           createdById: actor.id,
@@ -491,7 +491,7 @@ router.post(
     authorize(user, "read", collection);
 
     let where: WhereOptions<UserMembership> = {
-      collectionId: id,
+      collectionId: collection.id,
     };
     let userWhere;
 
@@ -653,12 +653,13 @@ router.post(
       return;
     }
 
-    // we're making this collection have no default access, ensure that the
+    // we're making this collection have less default access, ensure that the
     // current user has an admin membership so that at least they can manage it.
     if (
       permission !== undefined &&
       permission !== CollectionPermission.ReadWrite &&
-      collection.permission === CollectionPermission.ReadWrite
+      permission !== collection.permission &&
+      !collection.isPrivate
     ) {
       const membership = await UserMembership.findOneForUpdate(
         { collectionId: collection.id, userId: user.id },

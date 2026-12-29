@@ -21,7 +21,7 @@ import { presentPolicies, presentRevision } from "@server/presenters";
 import type { APIContext } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { streamZipResponse } from "@server/utils/koa";
-import pagination from "../middlewares/pagination";
+import pagination, { stableOrder } from "../middlewares/pagination";
 import * as T from "./schema";
 
 const router = new Router();
@@ -207,16 +207,17 @@ router.post(
       streamZipResponse(
         ctx,
         `${fileName}.${TextBundleHelper.packExtension}`,
-        async (zip) => {
+        (zip, signal) => {
           for (const attachment of attachments) {
             const reference = TextBundleHelper.assetPath(
               attachment.name,
               usedAssetNames
             );
-            zip.addBuffer(
-              await AttachmentHelper.readBuffer(attachment),
+            AttachmentHelper.addToArchive(
+              zip,
+              attachment,
               path.join(root, reference),
-              { mtime: attachment.updatedAt }
+              signal
             );
 
             content = content.replace(
@@ -252,15 +253,13 @@ router.post(
       return;
     }
 
-    streamZipResponse(ctx, `${fileName}.zip`, async (zip) => {
+    streamZipResponse(ctx, `${fileName}.zip`, (zip, signal) => {
       for (const attachment of attachments) {
         const location = path.join(
           "attachments",
           `${attachment.id}.${mime.extension(attachment.contentType)}`
         );
-        zip.addBuffer(await AttachmentHelper.readBuffer(attachment), location, {
-          mtime: attachment.updatedAt,
-        });
+        AttachmentHelper.addToArchive(zip, attachment, location, signal);
 
         content = content.replace(
           new RegExp(escapeRegExp(attachment.redirectUrl), "g"),
@@ -305,7 +304,7 @@ router.post(
       where: {
         documentId: document.id,
       },
-      order: [[sort, direction]],
+      order: stableOrder(sort, direction),
       offset: ctx.state.pagination.offset,
       limit: ctx.state.pagination.limit,
       paranoid: false,
