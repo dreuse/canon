@@ -1,5 +1,7 @@
 "use strict";
 
+const shortenUntilItFits = require("./20261229160000-shorten-document-search-text-until-it-fits");
+
 const REINDEX_BATCH_SIZE = 200;
 
 /** @type {import('sequelize-cli').Migration} */
@@ -74,6 +76,7 @@ module.exports = {
     end
     $$ LANGUAGE plpgsql;
     `);
+    await shortenUntilItFits.up(queryInterface);
 
     let documents = [];
     do {
