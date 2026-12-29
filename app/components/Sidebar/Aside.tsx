@@ -177,6 +177,10 @@ const Sidebar = styled(m.div)<{
   ${breakpoint("tablet")`
     position: relative;
   `}
+
+  @media print {
+    display: none;
+  }
 `;
 
 export default observer(Aside);

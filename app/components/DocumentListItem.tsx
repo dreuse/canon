@@ -40,6 +40,8 @@ import { useDocumentMenuAction } from "~/hooks/useDocumentMenuAction";
 import { ContextMenu } from "./Menu/ContextMenu";
 import { useDocumentActiveModels } from "~/hooks/useDocumentActiveModels";
 import { useRovingTabIndex } from "~/hooks/useRovingTabIndex";
+import useClickIntent from "~/hooks/useClickIntent";
+import { preloadEditor } from "~/routes/scenes";
 import { DocumentIcon } from "~/components/Icons/DocumentIcon";
 import { SearchResultContent } from "~/scenes/Search/components/SearchResultContent";
 
@@ -93,6 +95,7 @@ function DocumentListItem(props: Props) {
   }
 
   const { focused, ...rovingTabIndex } = useRovingTabIndex(itemRef, false);
+  const { handleMouseEnter, handleMouseLeave } = useClickIntent(preloadEditor);
 
   const {
     document,
@@ -184,6 +187,13 @@ function DocumentListItem(props: Props) {
     }
   }, [isInteractive]);
 
+  // Remounting the link during a tap makes iOS treat the tap as a hover.
+  const handlePointerEnter = (event: React.PointerEvent<HTMLAnchorElement>) => {
+    if (event.pointerType === "mouse") {
+      setIsInteractive(true);
+    }
+  };
+
   const handleFocusCapture = (event: React.FocusEvent<HTMLAnchorElement>) => {
     if (!isInteractive && event.target === event.currentTarget) {
       restoreFocus.current = true;
@@ -241,7 +251,9 @@ function DocumentListItem(props: Props) {
       {...rovingTabIndex}
       onClick={handleLinkClick}
       onMouseDown={handleLinkMouseDown}
-      onPointerEnter={() => setIsInteractive(true)}
+      onPointerEnter={handlePointerEnter}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
       onFocusCapture={handleFocusCapture}
     >
       <Flex gap={4} auto>

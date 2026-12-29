@@ -113,8 +113,6 @@ function SharedSidebar({ share }: Props) {
                 shareId={shareId}
                 node={rootNode}
                 prefetchDocument={documents.prefetchDocument}
-                activeDocumentId={ui.activeDocumentId}
-                activeDocument={documents.active}
               />
             )}
           </SidebarExpansionContext.Provider>

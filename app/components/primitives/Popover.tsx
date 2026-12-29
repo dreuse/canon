@@ -78,6 +78,25 @@ function PopoverContent(props: ContentProps) {
     }, 500);
   }, [enablePointerEvents]);
 
+  // Ignore animations that bubble up from nested portaled layers, such as select menus.
+  const handleAnimationStart = React.useCallback(
+    (event: React.AnimationEvent<HTMLDivElement>) => {
+      if (event.target === event.currentTarget) {
+        disablePointerEvents();
+      }
+    },
+    [disablePointerEvents]
+  );
+
+  const handleAnimationEnd = React.useCallback(
+    (event: React.AnimationEvent<HTMLDivElement>) => {
+      if (event.target === event.currentTarget) {
+        enablePointerEvents();
+      }
+    },
+    [enablePointerEvents]
+  );
+
   return (
     <PopoverPrimitive.Portal container={container}>
       <StyledContent
@@ -88,8 +107,8 @@ function PopoverContent(props: ContentProps) {
         $minHeight={minHeight}
         $scrollable={scrollable}
         $shrink={shrink}
-        onAnimationStart={disablePointerEvents}
-        onAnimationEnd={enablePointerEvents}
+        onAnimationStart={handleAnimationStart}
+        onAnimationEnd={handleAnimationEnd}
         {...rest}
       >
         <SurfaceProvider value={theme.menuBackground}>

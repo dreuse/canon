@@ -8,7 +8,6 @@ import {
 } from "react-router-dom";
 import styled from "styled-components";
 import { breakpoint } from "@shared/styles/breakpoint";
-import { toError } from "@shared/utils/error";
 import { hairlineColor, s } from "@shared/styles";
 import CenteredContent from "~/components/CenteredContent";
 import { CollectionBreadcrumb } from "~/components/CollectionBreadcrumb";
@@ -48,7 +47,7 @@ const CollectionScene = observer(function CollectionScene_() {
   const location = useLocation();
   const user = useCurrentUser();
   const { documents, collections, shares, ui } = useStores();
-  const [error, setError] = useState<Error | undefined>();
+  const [isFetched, setIsFetched] = useState(false);
   const currentPath = location.pathname;
   useTrackLastVisitedPath(currentPath);
   const sidebarContext = useLocationSidebarContext();
@@ -57,8 +56,10 @@ const CollectionScene = observer(function CollectionScene_() {
   const id = params.collectionSlug || "";
   const urlId = id.split("-").pop() ?? "";
 
-  const collection = collections.get(id);
-  const can = usePolicy(collection);
+  // Lookup by ID can return a private collection that an admin cannot read.
+  const stored = collections.get(id);
+  const can = usePolicy(stored);
+  const collection = can.readDocument === false ? undefined : stored;
 
   const { pins, count } = usePinnedDocuments(urlId, collection?.id);
 
@@ -96,10 +97,11 @@ const CollectionScene = observer(function CollectionScene_() {
   useEffect(() => {
     async function fetchData() {
       try {
-        setError(undefined);
         await collections.fetch(id);
-      } catch (err) {
-        setError(toError(err));
+      } catch {
+        // Shown as not found when the collection is missing from the store.
+      } finally {
+        setIsFetched(true);
       }
     }
 
@@ -125,11 +127,8 @@ const CollectionScene = observer(function CollectionScene_() {
 
   useCommandBarActions([editCollection], [ui.activeCollectionId ?? "none"]);
 
-  if (!collection && error) {
-    return <Error404 />;
-  }
   if (!collection) {
-    return <Loading />;
+    return isFetched ? <Error404 /> : <Loading />;
   }
 
   if (collection.isPersonal) {

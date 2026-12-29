@@ -49,12 +49,10 @@ function References({ document }: Props) {
   // select-all; per-item checkboxes are gated on the same ability.
   const selectableChildIds = useMemo(
     () =>
-      isShare
-        ? []
-        : children
-            .filter((node) => policies.abilities(node.id).update)
-            .map((node) => node.id),
-    [isShare, children, policies]
+      children
+        .filter((node) => policies.abilities(node.id).update)
+        .map((node) => node.id),
+    [children, policies]
   );
   const can = usePolicy(document);
   const showBacklinks = !!backlinks.length;
@@ -64,6 +62,30 @@ function References({ document }: Props) {
   const shouldFade = useRef(!showBacklinks && !showChildDocuments);
   const isBacklinksTab = activeTab === "backlinks" || !showChildDocuments;
   const Component = shouldFade.current ? Fade : Fragment;
+
+  const childList = (
+    <List>
+      {children.map((node) => {
+        // If we have the document in the store already then use it to get the extra
+        // contextual info, otherwise the collection node will do (only has title and id)
+        const document = documents.get(node.id);
+        return (
+          <ReferenceListItem
+            key={node.id}
+            document={document || node}
+            showCollection={false}
+            sidebarContext={locationSidebarContext}
+          />
+        );
+      })}
+      {showNewChildDocument && (
+        <NewChildReferenceListItem
+          parentDocumentId={document.id}
+          sidebarContext={locationSidebarContext}
+        />
+      )}
+    </List>
+  );
 
   return showBacklinks || showChildDocuments ? (
     <Component>
@@ -116,34 +138,19 @@ function References({ document }: Props) {
             })}
           </List>
         )}
-        {showChildDocuments && !isBacklinksTab && (
-          <ModelSelectionProvider
-            items={selectableChildIds}
-            toolbar={<DocumentSelectionToolbar />}
-          >
-            <List>
-              {children.map((node) => {
-                // If we have the document in the store already then use it to get the extra
-                // contextual info, otherwise the collection node will do (only has title and id)
-                const document = documents.get(node.id);
-                return (
-                  <ReferenceListItem
-                    key={node.id}
-                    document={document || node}
-                    showCollection={false}
-                    sidebarContext={locationSidebarContext}
-                  />
-                );
-              })}
-              {showNewChildDocument && (
-                <NewChildReferenceListItem
-                  parentDocumentId={document.id}
-                  sidebarContext={locationSidebarContext}
-                />
-              )}
-            </List>
-          </ModelSelectionProvider>
-        )}
+        {showChildDocuments &&
+          !isBacklinksTab &&
+          (isShare ? (
+            childList
+          ) : (
+            // Multi-select is not offered on publicly shared pages.
+            <ModelSelectionProvider
+              items={selectableChildIds}
+              toolbar={<DocumentSelectionToolbar />}
+            >
+              {childList}
+            </ModelSelectionProvider>
+          ))}
       </Content>
     </Component>
   ) : null;

@@ -70,7 +70,6 @@ export const DocumentTree = observer(function DocumentTree({
   const draggedItemId = useDraggedItemId();
   const containerRef = React.useRef<HTMLDivElement>(null);
   const scrollMargin = useScrollMargin(containerRef, scrollElement);
-  const activeDocument = documents.active;
 
   // Read on its own so that the rows are not rebuilt when the active document
   // changes, unless an open draft is involved.
@@ -110,10 +109,18 @@ export const DocumentTree = observer(function DocumentTree({
     [nodes, depth, parentId, collection, expansion, activeDraft]
   );
 
-  const activeIndex = React.useMemo(
-    () => rows.findIndex((row) => row.node.id === activeDocument?.id),
-    [rows, activeDocument?.id]
-  );
+  // Scoped to this tree so that a navigation re-renders only the trees whose
+  // active row changes.
+  const activeIndex = useComputed(() => {
+    const activeId = documents.active?.id;
+    return activeId ? rows.findIndex((row) => row.node.id === activeId) : -1;
+  }, [rows, documents]);
+  const activeParentId = useComputed(() => {
+    const parentId = documents.active?.parentDocumentId;
+    return parentId && rows.some((row) => row.node.id === parentId)
+      ? parentId
+      : undefined;
+  }, [rows, documents]);
   const draggedIndex = React.useMemo(
     () => rows.findIndex((row) => row.node.id === draggedItemId),
     [rows, draggedItemId]
@@ -176,7 +183,6 @@ export const DocumentTree = observer(function DocumentTree({
     activeIndex === -1 ? undefined : rows[activeIndex].node.id;
   const activeHasChildren =
     activeIndex !== -1 && rows[activeIndex].node.children.length > 0;
-  const activeParentId = activeDocument?.parentDocumentId;
 
   // Only scroll the tree that matches the navigation context so a document
   // rendered in multiple contexts (collections/starred/shared) doesn't jump to
