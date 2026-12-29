@@ -1,5 +1,5 @@
 import Router from "@koa/router";
-import { Sequelize } from "sequelize";
+import { Op, Sequelize } from "sequelize";
 import starCreator from "@server/commands/starCreator";
 import auth from "@server/middlewares/authentication";
 import { rateLimiter } from "@server/middlewares/rateLimiter";
@@ -101,10 +101,18 @@ router.post(
       .map((star) => star.documentId)
       .filter(Boolean) as string[];
     const documents = documentIds.length
-      ? await Document.withMembershipScope(user.id).findAll({
+      ? await Document.withMembershipScope(user.id, {
+          includeDrafts: true,
+        }).findAll({
           where: {
             id: documentIds,
-            collectionId: collectionIds,
+            [Op.or]: [
+              {
+                collectionId: collectionIds,
+                publishedAt: { [Op.ne]: null },
+              },
+              { createdById: user.id, publishedAt: null },
+            ],
           },
         })
       : [];

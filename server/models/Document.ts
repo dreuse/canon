@@ -1092,9 +1092,10 @@ class Document extends ArchivableModel<
         return true;
       }
 
-      // A document without a collection is either an unfiled draft or lives in
-      // a collection the user cannot see – access is limited to the creator.
-      if (!doc.collection) {
+      // Drafts are not shared through the collection. A document without a
+      // collection is either an unfiled draft or lives in a collection the user
+      // cannot see – access is limited to the creator.
+      if (doc.isDraft || !doc.collection) {
         return doc.createdById === userId;
       }
 
