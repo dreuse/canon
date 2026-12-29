@@ -56,6 +56,18 @@ const aliasesAsArray = Object.entries(aliases).map(([find, replacement]) => ({
 
 const fileMockAlias = { find: /\.(gif|ttf|eot|svg)$/, replacement: fileMock };
 
+/**
+ * The CommonJS build loads a second copy of prosemirror-view, whose decorations
+ * crash the editor.
+ */
+const codemarkAlias = {
+  find: "prosemirror-codemark",
+  replacement: path.resolve(
+    import.meta.dirname,
+    "./node_modules/prosemirror-codemark/dist/esm/index.js"
+  ),
+};
+
 const serverTestFiles = [
   "server/**/*.test.{ts,tsx}",
   "plugins/**/*.test.{ts,tsx}",
@@ -116,9 +128,12 @@ export default defineConfig({
       },
       {
         ...sharedConfig,
-        resolve: { alias: [fileMockAlias, ...aliasesAsArray] },
+        resolve: {
+          alias: [fileMockAlias, codemarkAlias, ...aliasesAsArray],
+        },
         test: {
           name: "app",
+          server: { deps: { inline: ["prosemirror-codemark"] } },
           globals: true,
           environment: "jsdom",
           environmentOptions: {
