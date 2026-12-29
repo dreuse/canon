@@ -73,6 +73,14 @@ export default class Table extends Node {
         layout: {
           default: null,
         },
+        style: {
+          default: TableStyle.grid,
+        },
+        // Filters that hide rows for everyone, readers can change them for
+        // themselves without changing the document.
+        filters: {
+          default: null,
+        },
       },
       toDOM() {
         // Note: This is overridden by TableView

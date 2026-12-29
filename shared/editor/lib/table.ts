@@ -13,6 +13,8 @@ import { readableColor } from "polished";
 
 export interface TableAttrs {
   layout: TableLayout | null;
+  style: TableStyle | null;
+  filters: TableFilter[] | null;
 }
 
 export interface CellAttrs {
