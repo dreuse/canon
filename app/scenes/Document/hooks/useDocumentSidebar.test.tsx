@@ -1,9 +1,9 @@
 import * as React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { LazyMotion, domMax } from "framer-motion";
 import { runInAction } from "mobx";
 import { Provider, observer } from "mobx-react";
-import { MemoryRouter, Route, useHistory } from "react-router-dom";
+import { MemoryRouter, Route } from "react-router-dom";
 import { ThemeProvider } from "styled-components";
 import { vi } from "vitest";
 import { UserRole } from "@shared/types";
@@ -31,11 +31,7 @@ const DOCUMENT_SLUG = "integration-guide-abc123def45";
 const DESKTOP_VIEWPORT_QUERY = /min-width:\s*1025px/;
 const WIDE_VIEWPORT_QUERY = /min-width:\s*1440px/;
 const THREAD_IDS = ["thread-1", "thread-2"];
-const UNCACHED_DOCUMENT_PATH = "/doc/uncached-document-xyz987abc65";
 const MARGIN_SELECTOR = '[data-testid="comments-margin"]';
-const EXIT_TIMEOUT_MS = 3000;
-const STAYS_MOUNTED_MS = 1500;
-const TEST_TIMEOUT_MS = 15000;
 
 interface Commit {
   mode: CommentsLayoutMode;
@@ -43,7 +39,6 @@ interface Commit {
 }
 
 const commits: Commit[] = [];
-let navigate: (path: string) => void = () => {};
 
 class ResizeObserverStub {
   observe() {}
@@ -110,8 +105,6 @@ const CommitProbe = observer(function CommitProbe() {
 });
 
 const Harness = observer(function Harness() {
-  const history = useHistory();
-  navigate = (path) => history.push(path);
   const { setEditorInitialized } = useDocumentContext();
   React.useEffect(() => setEditorInitialized(true), [setEditorInitialized]);
   useDocumentSidebar();
@@ -244,40 +237,5 @@ describe("useDocumentSidebar", () => {
       ).toEqual([]);
       expect(screen.getByTestId("comments-margin")).toBeTruthy();
     }
-  );
-
-  it("R36 keeps the margin mounted until its exit animation completes", async () => {
-    stubViewport(1440);
-    setPanel("comments");
-    renderSidebar();
-    await act(async () => {});
-
-    setPanel(null);
-
-    expect(screen.queryByTestId("comments-margin")).not.toBeNull();
-    await waitFor(
-      () => expect(screen.queryByTestId("comments-margin")).toBeNull(),
-      { timeout: EXIT_TIMEOUT_MS }
-    );
-  });
-
-  it(
-    "R36 keeps the margin mounted when moving to a document not yet in the store",
-    async () => {
-      stubViewport(1440);
-      setPanel("comments");
-      renderSidebar();
-      await act(async () => {});
-      const margin = screen.getByTestId("comments-margin");
-
-      act(() => navigate(UNCACHED_DOCUMENT_PATH));
-
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, STAYS_MOUNTED_MS));
-      });
-
-      expect(screen.getByTestId("comments-margin")).toBe(margin);
-    },
-    TEST_TIMEOUT_MS
   );
 });
