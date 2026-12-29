@@ -12,6 +12,7 @@ import Time from "~/components/Time";
 import useStores from "~/hooks/useStores";
 import type Document from "~/models/Document";
 import { VerifiedBadge } from "~/scenes/Document/components/VerifiedBadge";
+import { titleHighlight } from "~/utils/searchContext";
 
 const SNIPPET_LINES = 3;
 
@@ -70,7 +71,7 @@ export const SearchResultContent = observer(function SearchResultContent({
       <Title data-testid="search-result-title">
         <Highlight
           text={document.displayTitle}
-          highlight={highlight}
+          highlight={titleHighlight(highlight)}
           dir={document.dir}
         />
         {titleBadges}

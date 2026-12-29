@@ -1830,6 +1830,84 @@ describe("PostgresSearchProvider", () => {
     });
   });
 
+  describe("word forms", () => {
+    const buildSearch = async (texts: string[]) => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const collection = await buildCollection({
+        teamId: team.id,
+        userId: user.id,
+      });
+      for (const text of texts) {
+        await buildDocument({
+          teamId: team.id,
+          userId: user.id,
+          collectionId: collection.id,
+          title: text,
+          text,
+        });
+      }
+      return async (query: string) => {
+        const { results } = await provider.searchForUser(user, { query });
+        return results.map((result) => result.document.title).sort();
+      };
+    };
+
+    it.each([
+      ["configuração", "Configurações de computadores"],
+      ["configurações", "Configuração do servidor"],
+      ["configuracao", "Configurações de computadores"],
+      ["permissão", "Permissões de acesso"],
+      ["permissões", "Permissão de acesso"],
+      ["manual", "Manuais do sistema"],
+      ["manuais", "Manual do sistema"],
+      ["papel", "Papéis e responsabilidades"],
+      ["papéis", "Papel do gestor"],
+      ["mensagens", "Mensagem de erro"],
+      ["mensagem", "Mensagens de erro"],
+      ["running", "How it runs"],
+      ["policies", "Policy overview"],
+      ["permissões servers", "Permissão server"],
+    ])("should find %s in %s", async (query, title) => {
+      const search = await buildSearch([title, "Outro assunto"]);
+      expect(await search(query)).toEqual([title]);
+    });
+
+    it.each([
+      ["guia -configuração", ["Guia de Uso"]],
+      ["guias -configuracao", ["Guia de Uso"]],
+      ["guia -configurações -uso", []],
+      ["runs -configuração", ["Running late"]],
+    ])("should apply the exclusion in %s", async (query, titles) => {
+      const search = await buildSearch([
+        "Guia de Configurações",
+        "Guia de Uso",
+        "Running late",
+      ]);
+      expect(await search(query)).toEqual(titles);
+    });
+
+    it("should highlight another form of the word in the context", async () => {
+      const team = await buildTeam();
+      const user = await buildUser({ teamId: team.id });
+      const collection = await buildCollection({
+        teamId: team.id,
+        userId: user.id,
+      });
+      await buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        collectionId: collection.id,
+        title: "Computadores",
+        text: "Veja as configurações do sistema",
+      });
+      const { results } = await provider.searchForUser(user, {
+        query: "configuração",
+      });
+      expect(results[0].context).toContain("<b>configurações</b>");
+    });
+  });
+
   describe("popularity boost", () => {
     it("should not apply popularity boost when usePopularityBoost is false", async () => {
       const team = await buildTeam();

@@ -1,3 +1,5 @@
+import { searchPattern } from "@shared/utils/searchPattern";
+
 const MATCH_TAG = /<b[\s>]/i;
 
 const SENTENCE_END = /(?:[.!?…]["'”’)\]]*\s+|\n+)/g;
@@ -8,8 +10,18 @@ const LEADING_WORD = /^\S+\s+/u;
 
 const STARTS_LOWERCASE = /^\p{Ll}/u;
 
+/**
+ * Builds the expression that highlights a search query in a title.
+ *
+ * @param query the search query.
+ * @return the expression, or undefined without a query.
+ */
+export function titleHighlight(query?: string): RegExp | undefined {
+  return query ? new RegExp(searchPattern(query), "giu") : undefined;
+}
+
 export function queryIsInTitle(title: string, query?: string): boolean {
-  return !!query && title.toLowerCase().includes(query.toLowerCase());
+  return titleHighlight(query)?.test(title) ?? false;
 }
 
 export function trimSearchContext(context: string): string {

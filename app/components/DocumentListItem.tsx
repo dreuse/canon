@@ -28,7 +28,11 @@ import usePolicy from "~/hooks/usePolicy";
 import { useLocationSidebarContext } from "~/hooks/useLocationSidebarContext";
 import DocumentMenu from "~/menus/DocumentMenu";
 import { documentEditPath, documentPath } from "~/utils/routeHelpers";
-import { queryIsInTitle, trimSearchContext } from "~/utils/searchContext";
+import {
+  queryIsInTitle,
+  titleHighlight,
+  trimSearchContext,
+} from "~/utils/searchContext";
 import { determineSidebarContext } from "./Sidebar/components/SidebarContext";
 import { useDragDocument } from "./Sidebar/hooks/useDragAndDrop";
 import { ActionContextProvider } from "~/hooks/useActionContext";
@@ -284,7 +288,7 @@ function DocumentListItem(props: Props) {
               <Heading dir={document.dir}>
                 <Title
                   text={document.displayTitle}
-                  highlight={highlight}
+                  highlight={titleHighlight(highlight)}
                   dir={document.dir}
                 />
                 {titleBadges}

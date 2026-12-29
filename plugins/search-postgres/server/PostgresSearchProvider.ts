@@ -13,6 +13,7 @@ import { Op, QueryTypes, Sequelize } from "sequelize";
 import type { Filter } from "@shared/helpers/FilterHelper";
 import type { SearchableModel } from "@shared/types";
 import { DirectionFilter, SortFilter } from "@shared/types";
+import { searchPattern } from "@shared/utils/searchPattern";
 import { regexIndexOf, regexLastIndexOf } from "@shared/utils/string";
 import { getUrls } from "@shared/utils/urls";
 import { ValidationError } from "@server/errors";
@@ -538,7 +539,7 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
    */
   private static async isOnlyStopWords(query: string): Promise<boolean> {
     const [row] = await sequelizeReadOnly.query<{ nodes: number }>(
-      `SELECT numnode(to_tsquery('english', :query)) AS nodes`,
+      `SELECT numnode(search_query(:query)) AS nodes`,
       {
         replacements: {
           query: PostgresSearchProvider.webSearchQuery(query),
@@ -667,8 +668,8 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
 
     if (query) {
       const rankExpression = usePopularityBoost
-        ? `ts_rank("searchVector", to_tsquery('english', :query)) * (1 + 0.25 * LN(1 + COALESCE("popularityScore", 0)))`
-        : `ts_rank("searchVector", to_tsquery('english', :query))`;
+        ? `ts_rank("searchVector", search_query(:query)) * (1 + 0.25 * LN(1 + COALESCE("popularityScore", 0)))`
+        : `CAST(ts_rank("searchVector", search_query(:query)) AS float8)`;
 
       attributes.push([Sequelize.literal(rankExpression), "searchRanking"]);
       replacements["query"] = PostgresSearchProvider.webSearchQuery(query);
@@ -710,18 +711,21 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
     const text = DocumentHelper.toPlainText(document);
 
     // Regex to highlight quoted queries as ts_headline will not do this by default due to stemming.
-    const fullMatchRegex = new RegExp(escapeRegExp(query), "i");
+    const fullMatchRegex = new RegExp(searchPattern(query), "iu");
     const highlightRegex = new RegExp(
       [
         fullMatchRegex.source,
         ...(quotedQueries.length
           ? quotedQueries.map((match) => escapeRegExp(match[1]))
           : PostgresSearchProvider.removeStopWords(query)
-              .trim()
               .split(" ")
-              .map((match) => `\\b${escapeRegExp(match)}\\b`)),
+              .filter(Boolean)
+              .map(
+                (match) =>
+                  `(?<![\\p{L}\\p{N}_])${searchPattern(match)}(?![\\p{L}\\p{N}_])`
+              )),
       ].join("|"),
-      "gi"
+      "giu"
     );
 
     // Reset regex lastIndex to avoid state issues with global regex
@@ -900,8 +904,7 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
    */
   private static buildTextMatch(query: string): WhereOptions<Document> {
     const fullTextMatch = Sequelize.fn(
-      `"searchVector" @@ to_tsquery`,
-      "english",
+      `"searchVector" @@ search_query`,
       Sequelize.literal(":query")
     );
     const terms = query.split(/\s+/).filter(Boolean);
@@ -922,8 +925,7 @@ export default class PostgresSearchProvider extends BaseSearchProvider {
 
     if (remainder) {
       const remainderQuery = Sequelize.fn(
-        "to_tsquery",
-        "english",
+        "search_query",
         PostgresSearchProvider.webSearchQuery(remainder)
       );
 

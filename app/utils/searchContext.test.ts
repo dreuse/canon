@@ -6,6 +6,16 @@ describe("queryIsInTitle", () => {
     expect(queryIsInTitle("Onboarding Técnico", "onboarding")).toBe(true);
   });
 
+  it.each([
+    ["Configurações de computadores", "configuração"],
+    ["Configuração", "configuracoes"],
+    ["Manuais do sistema", "manual"],
+    ["Imagem do servidor", "imagens"],
+    ["Guia C++ (rascunho)", "c++ (rasc"],
+  ])("matches %s for %s", (title, query) => {
+    expect(queryIsInTitle(title, query)).toBe(true);
+  });
+
   it("is false without a query", () => {
     expect(queryIsInTitle("Onboarding Técnico")).toBe(false);
   });
