@@ -4,6 +4,7 @@ export * from "./emoji";
 export * from "./fileOperations";
 export * from "./filters";
 export * from "./integrations";
+export * from "./labels";
 export * from "./navigation";
 export * from "./notifications";
 export * from "./permissions";

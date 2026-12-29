@@ -14,6 +14,8 @@ export type NavigationNode = {
   emoji?: string;
   icon?: string;
   color?: string;
+  /** Ids of the labels set directly on the node, not the inherited ones. */
+  labelIds?: string[];
   children: NavigationNode[];
   isDraft?: boolean;
   collectionId?: string;

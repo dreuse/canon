@@ -30,6 +30,7 @@ import {
   Document,
   Import,
   FileOperation,
+  Label,
 } from "@server/models";
 import {
   buildWhere,
@@ -76,10 +77,15 @@ router.post(
       index,
       commenting,
       templateManagement,
+      labelIds,
     } = ctx.input.body;
 
     const { user } = ctx.state.auth;
     authorize(user, "createCollection", user.team);
+
+    if (labelIds) {
+      await Label.verifyIds(user.teamId, labelIds, transaction);
+    }
 
     const collection = Collection.build({
       name,
@@ -95,6 +101,7 @@ router.post(
       index,
       commenting,
       templateManagement,
+      labelIds,
     });
 
     await collection.saveWithCtx(ctx);
@@ -615,6 +622,7 @@ router.post(
       iconStyle,
       templateManagement,
       deprecatedReason,
+      labelIds,
     } = ctx.input.body;
 
     const updatingDeprecatedReason =
@@ -673,6 +681,10 @@ router.post(
       }
     }
 
+    if (labelIds) {
+      await Label.verifyIds(user.teamId, labelIds, transaction);
+    }
+
     collection.fill({
       name: name?.trim(),
       description,
@@ -686,6 +698,7 @@ router.post(
       reviewIntervalDays,
       iconStyle,
       templateManagement,
+      labelIds,
     });
 
     const privacyChanged = collection.changed("permission");

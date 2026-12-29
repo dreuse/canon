@@ -99,6 +99,8 @@ export async function loadPublicShare({
       associatedCollection?.getDocumentTree(share.document.id) ?? null;
   }
 
+  sharedTree = sharedTree && withoutLabels(sharedTree);
+
   if (sharedTree && share.domain) {
     sharedTree.url = "";
   }
@@ -247,6 +249,14 @@ export async function loadShareWithParent({
   }
 
   return { share, parentShare };
+}
+
+/** Labels can name clients, so a public share must not reveal their ids. */
+function withoutLabels({
+  labelIds: _,
+  ...node
+}: NavigationNode): NavigationNode {
+  return { ...node, children: node.children.map(withoutLabels) };
 }
 
 /**

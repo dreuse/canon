@@ -279,6 +279,11 @@ class Collection extends ParanoidModel<
   @Column(DataType.JSONB)
   documentStructure: NavigationNode[] | null;
 
+  /** Ids of the labels that every document in this collection inherits. */
+  @Default([])
+  @Column(DataType.ARRAY(DataType.UUID))
+  labelIds: string[];
+
   @Default(true)
   @Column(DataType.BOOLEAN)
   sharing: boolean;

@@ -17,6 +17,7 @@ import GroupUsersStore from "./GroupUsersStore";
 import GroupsStore from "./GroupsStore";
 import ImportsStore from "./ImportsStore";
 import IntegrationsStore from "./IntegrationsStore";
+import LabelsStore from "./LabelsStore";
 import MembershipsStore from "./MembershipsStore";
 import NotificationsStore from "./NotificationsStore";
 import OAuthAuthenticationsStore from "./OAuthAuthenticationsStore";
@@ -52,6 +53,7 @@ export default class RootStore {
   groupUsers: GroupUsersStore;
   imports: ImportsStore;
   integrations: IntegrationsStore;
+  labels: LabelsStore;
   memberships: MembershipsStore;
   notifications: NotificationsStore;
   oauthAuthentications: OAuthAuthenticationsStore;
@@ -87,6 +89,7 @@ export default class RootStore {
     this.registerStore(GroupUsersStore);
     this.registerStore(ImportsStore);
     this.registerStore(IntegrationsStore);
+    this.registerStore(LabelsStore);
     this.registerStore(MembershipsStore);
     this.registerStore(NotificationsStore);
     this.registerStore(OAuthAuthenticationsStore, "oauthAuthentications");

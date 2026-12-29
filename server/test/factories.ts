@@ -14,6 +14,7 @@ import {
   ImportState,
   IntegrationService,
   IntegrationType,
+  LabelGroup,
   MentionType,
   NotificationEventType,
   SubscriptionType,
@@ -29,6 +30,7 @@ import {
   Event,
   Document,
   Emoji,
+  Label,
   Star,
   Collection,
   Group,
@@ -725,6 +727,21 @@ export async function buildEmoji(
       .adjective()
       .toLowerCase()
       .replace(/[^a-z0-9_]/g, "_"),
+    ...overrides,
+  });
+}
+
+export async function buildLabel(
+  overrides: Partial<Label> = {}
+): Promise<Label> {
+  if (!overrides.teamId) {
+    const team = await buildTeam();
+    overrides.teamId = team.id;
+  }
+
+  return Label.create({
+    name: faker.string.alphanumeric(12),
+    group: LabelGroup.Client,
     ...overrides,
   });
 }

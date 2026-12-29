@@ -7,6 +7,7 @@ import {
   VoDownloadIcon,
   VoGroupsIcon,
   VoKeyIcon,
+  VoLabelIcon,
   VoMembersIcon,
   VoNotificationsIcon,
   VoPaletteIcon,
@@ -46,6 +47,7 @@ const Profile = lazy(() => import("~/scenes/Settings/Profile"));
 const Security = lazy(() => import("~/scenes/Settings/Security"));
 const Shares = lazy(() => import("~/scenes/Settings/Shares"));
 const CustomEmojis = lazy(() => import("~/scenes/Settings/CustomEmojis"));
+const Labels = lazy(() => import("~/scenes/Settings/Labels"));
 const Embeds = lazy(() => import("~/scenes/Settings/Embeds"));
 const About = lazy(() => import("~/scenes/Settings/About"), {
   exportName: "About",
@@ -191,6 +193,16 @@ const useSettingsConfig = () => {
         enabled: can.update,
         group: t("Workspace"),
         icon: VoSmileIcon,
+      },
+      {
+        name: t("Labels"),
+        path: settingsPath("labels"),
+        component: Labels.Component,
+        preload: Labels.preload,
+        description: t("Clients, document types, topics and audiences."),
+        enabled: can.createLabel,
+        group: t("Workspace"),
+        icon: VoLabelIcon,
       },
       {
         name: t("About"),

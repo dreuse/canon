@@ -64,6 +64,8 @@ import ConfirmationDialog from "~/components/ConfirmationDialog";
 import { DialogTitle } from "~/components/DialogTitle";
 import { DocumentArchiveDialog } from "~/components/DocumentArchiveDialog";
 import DocumentCopy from "~/components/DocumentExplorer/DocumentCopy";
+import { DocumentLabelsDialog } from "~/components/DocumentLabelsDialog";
+import { VoLabelIcon } from "~/components/Icons/VobysIcons";
 import MarkdownIcon from "~/components/Icons/MarkdownIcon";
 import { ImportDocumentDialog } from "~/components/ImportDocumentDialog";
 import { getHeaderExpandedKey } from "~/components/Sidebar/components/Header";
@@ -694,6 +696,36 @@ export const unsubscribeDocument = createAction({
     await document?.unsubscribe();
 
     toast.success(t("Unsubscribed from document notifications"));
+  },
+});
+
+export const editDocumentLabels = createAction({
+  name: ({ t }) => `${t("Labels")}…`,
+  analyticsName: "Edit document labels",
+  section: ActiveDocumentSection,
+  icon: <VoLabelIcon />,
+  keywords: "tag client type topic audience",
+  visible: ({ activeDocumentId, stores }) =>
+    !!activeDocumentId &&
+    !!stores.policies.abilities(activeDocumentId).update &&
+    !!stores.policies.abilities(stores.auth.team?.id ?? "").listLabels,
+  perform: ({ activeDocumentId, stores, t }) => {
+    const document = activeDocumentId
+      ? stores.documents.get(activeDocumentId)
+      : undefined;
+    if (!document) {
+      return;
+    }
+
+    stores.dialogs.openModal({
+      title: <DialogTitle title={t("Labels")} model={document} />,
+      content: (
+        <DocumentLabelsDialog
+          document={document}
+          onRequestClose={stores.dialogs.closeAllModals}
+        />
+      ),
+    });
   },
 });
 

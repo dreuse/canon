@@ -3,8 +3,10 @@ import { sharedModelPath as sharedModelPathBase } from "@shared/utils/routeHelpe
 import type Collection from "~/models/Collection";
 import type Comment from "~/models/Comment";
 import type Document from "~/models/Document";
+import type Label from "~/models/Label";
 import env from "~/env";
 import Desktop from "~/utils/Desktop";
+import { labelFilterId } from "~/utils/labels";
 
 /**
  * Returns the path to the home screen.
@@ -309,6 +311,16 @@ export function searchPath({
   });
 
   return `/search${search ? `?${search}` : ""}`;
+}
+
+/**
+ * Returns the path to a search for every document that has a label.
+ *
+ * @param label the label to search for.
+ * @returns the search path.
+ */
+export function labelSearchPath(label: Label): string {
+  return `/search?${labelFilterId(label.group)}.eq=${label.id}`;
 }
 
 /**

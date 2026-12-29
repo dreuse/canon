@@ -4,13 +4,14 @@ import { useTranslation } from "react-i18next";
 import styled from "styled-components";
 import Icon from "@shared/components/Icon";
 import { durationForDateFilter } from "@shared/helpers/FilterHelper";
-import { StatusFilter } from "@shared/types";
+import { type LabelGroup, StatusFilter } from "@shared/types";
 import { Avatar, AvatarSize } from "~/components/Avatar";
 import type { TFilterOption } from "~/components/FilterOptions";
 import CollectionIcon from "~/components/Icons/CollectionIcon";
 import type { PaginatedItem } from "~/components/PaginatedList";
 import useCurrentTeam from "~/hooks/useCurrentTeam";
 import useCurrentUser from "~/hooks/useCurrentUser";
+import { useLabels } from "~/hooks/useLabels";
 import usePolicy from "~/hooks/usePolicy";
 import useStores from "~/hooks/useStores";
 import type { FetchPageParams } from "~/stores/base/Store";
@@ -174,6 +175,29 @@ export function useStatusOptions(): FilterOptionSource {
     }),
     [t]
   );
+}
+
+/**
+ * Create the hook that returns the options for one kind of label.
+ *
+ * @param group the kind of label.
+ * @returns the options hook.
+ */
+export function createLabelOptionsHook(group: LabelGroup) {
+  return function useLabelOptions(): FilterOptionSource {
+    const labels = useLabels().byGroup.get(group);
+
+    return useMemo(
+      () => ({
+        options: (labels ?? []).map((label) => ({
+          key: label.id,
+          label: label.name,
+        })),
+        showFilter: true,
+      }),
+      [labels]
+    );
+  };
 }
 
 const StyledAvatar = styled(Avatar)`

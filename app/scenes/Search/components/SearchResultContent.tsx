@@ -7,6 +7,7 @@ import { s } from "@shared/styles";
 import { breakpoint } from "@shared/styles/breakpoint";
 import { Avatar, AvatarSize } from "~/components/Avatar";
 import CollectionIcon from "~/components/Icons/CollectionIcon";
+import { SearchResultLabels } from "~/components/LabelChips";
 import Highlight from "~/components/Highlight";
 import Time from "~/components/Time";
 import useStores from "~/hooks/useStores";
@@ -92,6 +93,7 @@ export const SearchResultContent = observer(function SearchResultContent({
         </span>
         <VerifiedBadge document={document} compact />
         {document.isStale && <StaleBadge>{t("Review overdue")}</StaleBadge>}
+        <SearchResultLabels document={document} />
       </Meta>
     </>
   );

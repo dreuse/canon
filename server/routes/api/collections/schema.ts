@@ -9,6 +9,7 @@ import {
 } from "@shared/types";
 import { DeprecationValidation } from "@shared/validations";
 import { Collection } from "@server/models";
+import { LabelIdsSchema } from "@server/routes/api/labels/schema";
 import { zodIconType, zodIdType, zodShareIdType } from "@server/utils/zod";
 import { ValidateColor, ValidateIndex } from "@server/validation";
 import { BaseSchema, ProsemirrorSchema } from "../schema";
@@ -60,6 +61,7 @@ export const CollectionsCreateSchema = BaseSchema.extend({
       templateManagement: z
         .enum([CollectionPermission.Admin, CollectionPermission.ReadWrite])
         .prefault(CollectionPermission.Admin),
+      labelIds: LabelIdsSchema.optional(),
     })
     .refine(refineBodyContent, bodyContentError),
 });
@@ -216,6 +218,7 @@ export const CollectionsUpdateSchema = BaseSchema.extend({
     commenting: z.boolean().nullish(),
     reviewIntervalDays: z.number().int().positive().nullish(),
     iconStyle: z.enum(CollectionIconStyle).optional(),
+    labelIds: LabelIdsSchema.optional(),
     templateManagement: z
       .enum([CollectionPermission.Admin, CollectionPermission.ReadWrite])
       .optional(),

@@ -404,6 +404,13 @@ export const VoPlugIcon = (props: VobysIconProps) => (
   </SettingsGlyph>
 );
 
+export const VoLabelIcon = (props: VobysIconProps) => (
+  <SettingsGlyph {...props}>
+    <path d="M4 4h8l8 8-8 8-8-8z" />
+    <circle cx="8.5" cy="8.5" r="1" />
+  </SettingsGlyph>
+);
+
 export const VoSmileIcon = (props: VobysIconProps) => (
   <SettingsGlyph {...props}>
     <circle cx="12" cy="12" r="9" />

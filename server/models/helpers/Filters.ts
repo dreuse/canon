@@ -16,6 +16,7 @@ import { UserRole } from "@shared/types";
 import { Collection } from "@server/models";
 import type User from "@server/models/User";
 import { authorize } from "@server/policies";
+import { sequelize } from "@server/storage/database";
 import { isISO8601Duration } from "@server/validation";
 
 const operatorMap: Record<
@@ -271,7 +272,7 @@ export function mapFilterFields(
 
 function searchLeafToWhere(
   condition: FilterCondition
-): Record<string, unknown> {
+): Record<string | symbol, unknown> {
   // documentId must be expanded to descendant ids by the route handler
   // before reaching here — the expansion is async and authorization-
   // sensitive.
@@ -280,16 +281,64 @@ function searchLeafToWhere(
       "documentId leaves must be expanded to `id` leaves before buildSearchWhere"
     );
   }
+  if (condition.field === "labelId") {
+    return labelLeafToWhere(condition);
+  }
   return leafToWhere(condition);
 }
 
 /**
+ * Match documents that have any of the labels, either set directly or inherited
+ * from their collection or from a parent document at any depth.
+ */
+function labelLeafToWhere({
+  operator,
+  value,
+}: FilterCondition): Record<symbol, unknown> {
+  if ((operator !== "eq" && operator !== "in") || value === undefined) {
+    throw new Error("`labelId` only supports `eq` or `in` operators");
+  }
+  const ids = Array.isArray(value) ? value.map(String) : [String(value)];
+  if (ids.length === 0) {
+    return { [Op.and]: [Sequelize.literal("false")] };
+  }
+  const labelIds = `CAST(ARRAY[${ids
+    .map((id) => sequelize.escape(id))
+    .join(", ")}] AS uuid[])`;
+
+  return {
+    [Op.or]: [
+      {
+        collectionId: {
+          [Op.in]: Sequelize.literal(
+            `(SELECT "id" FROM "collections" WHERE "labelIds" && ${labelIds})`
+          ),
+        },
+      },
+      {
+        id: {
+          [Op.in]: Sequelize.literal(
+            `(WITH RECURSIVE "labelled" AS (
+              SELECT "id" FROM "documents" WHERE "labelIds" && ${labelIds}
+              UNION
+              SELECT "child"."id" FROM "documents" AS "child"
+              INNER JOIN "labelled" ON "child"."parentDocumentId" = "labelled"."id"
+            ) SELECT "id" FROM "labelled")`
+          ),
+        },
+      },
+    ],
+  };
+}
+
+/**
  * Convert a filter expression into a Sequelize WHERE clause for full-text
- * search. Mirrors `buildWhere` apart from one field-specific guard:
+ * search. Mirrors `buildWhere` apart from two field-specific rules:
  *
  *   - `documentId` leaves must be expanded to `id` leaves by the route
  *     handler before reaching this function — `expandDocumentIdInFilter`
  *     handles that.
+ *   - `labelId` leaves also match labels that a document inherits.
  *
  * @param filter the filter expression.
  * @returns a Sequelize WHERE clause.

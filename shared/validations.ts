@@ -223,6 +223,14 @@ export const FilterValidation = {
   maxNodes: 50,
 };
 
+export const LabelValidation = {
+  /** The maximum length of the label name */
+  maxNameLength: 30,
+
+  /** The maximum number of labels set directly on a document or collection */
+  maxPerModel: 5,
+};
+
 export const EmojiValidation = {
   /** The maximum length of the emoji name */
   maxNameLength: 25,

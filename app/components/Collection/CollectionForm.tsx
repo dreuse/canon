@@ -17,11 +17,13 @@ import { Collapsible } from "~/components/Collapsible";
 import Input from "~/components/Input";
 import { InputSelect } from "~/components/InputSelect";
 import { InputSelectPermission } from "~/components/InputSelectPermission";
+import { LabelsField } from "~/components/LabelsField";
 import { createLazyComponent } from "~/components/LazyLoad";
 import Switch from "~/components/Switch";
 import Text from "~/components/Text";
 import useBoolean from "~/hooks/useBoolean";
 import useCurrentTeam from "~/hooks/useCurrentTeam";
+import { useLabels } from "~/hooks/useLabels";
 import useStores from "~/hooks/useStores";
 import { EmptySelectValue } from "~/types";
 import { HStack } from "../primitives/HStack";
@@ -38,6 +40,8 @@ export type FormData = {
   commenting?: boolean | null;
   templateManagement: CollectionPermission;
   iconStyle: CollectionIconStyle;
+  /** Only present when the user changed the labels. */
+  labelIds?: string[];
 };
 
 const useIconColor = (collection?: Collection) => {
@@ -73,6 +77,7 @@ export const CollectionForm = observer(function CollectionForm_({
   const team = useCurrentTeam();
   const { t } = useTranslation();
   const dialog = useDialogContext();
+  const labels = useLabels();
 
   const [hasOpenedIconPicker, setHasOpenedIconPicker] = useBoolean(false);
 
@@ -121,6 +126,7 @@ export const CollectionForm = observer(function CollectionForm_({
         collection?.templateManagement ?? CollectionPermission.Admin,
       iconStyle: collection?.iconStyle ?? CollectionIconStyle.Pictogram,
       color: iconColor,
+      labelIds: collection?.labelIds ?? [],
     },
   });
 
@@ -166,6 +172,9 @@ export const CollectionForm = observer(function CollectionForm_({
     },
     [setFocus, setValue, values.icon]
   );
+
+  const handleFormSubmit = ({ labelIds, ...data }: FormData) =>
+    handleSubmit(formState.dirtyFields.labelIds ? { ...data, labelIds } : data);
 
   const initial = values.name.charAt(0).toUpperCase();
 
@@ -235,7 +244,7 @@ export const CollectionForm = observer(function CollectionForm_({
   );
 
   return (
-    <form onSubmit={formHandleSubmit(handleSubmit)}>
+    <form onSubmit={formHandleSubmit(handleFormSubmit)}>
       <Text as="p">
         <Trans>
           Collections are used to group documents and choose permissions
@@ -271,6 +280,28 @@ export const CollectionForm = observer(function CollectionForm_({
           flex
         />
       </HStack>
+
+      {labels.orderedData.length > 0 && (
+        <Labels>
+          <Text as="h3" weight="bold">
+            {t("Labels")}
+          </Text>
+          <Text type="tertiary" size="small" as="p">
+            {t("Every page in this collection gets these labels.")}
+          </Text>
+          <Controller
+            control={control}
+            name="labelIds"
+            render={({ field }) => (
+              <LabelsField
+                value={field.value ?? []}
+                onChange={field.onChange}
+                columns
+              />
+            )}
+          />
+        </Labels>
+      )}
 
       {/* Following controls are available in create flow, but moved elsewhere for edit */}
       {!collection && (
@@ -322,6 +353,14 @@ export const CollectionForm = observer(function CollectionForm_({
     </form>
   );
 });
+
+const Labels = styled.section`
+  margin-bottom: 16px;
+
+  h3 {
+    margin: 0;
+  }
+`;
 
 const StyledIconPicker = styled(IconPicker.Component)`
   margin-left: 4px;

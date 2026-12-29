@@ -21,6 +21,7 @@ import { useSplitView } from "~/components/SplitView/context";
 import type { Editor as SharedEditor } from "~/editor";
 import Flex from "~/components/Flex";
 import { headerMetaStyles } from "~/components/HeaderMeta";
+import { DocumentLabels } from "~/components/LabelChips";
 import PlaceholderDocument from "~/components/PlaceholderDocument";
 import Time from "~/components/Time";
 import { withUIExtensions } from "~/editor/extensions";
@@ -253,6 +254,9 @@ function DocumentEditor(props: Props) {
         onBlur={handleBlur}
         placeholder={t("Untitled")}
       />
+      {!shareId && !rest.template && document instanceof Document && (
+        <DocumentLabels document={document} />
+      )}
       {shareId ? (
         showLastUpdated && document.updatedAt ? (
           <SharedMeta type="tertiary">

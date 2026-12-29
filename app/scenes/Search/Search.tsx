@@ -26,6 +26,7 @@ import Scene from "~/components/Scene";
 import Text from "~/components/Text";
 import { Waypoint } from "~/components/Waypoint";
 import usePaginatedRequest from "~/hooks/usePaginatedRequest";
+import { useLabels } from "~/hooks/useLabels";
 import useMobile from "~/hooks/useMobile";
 import useQuery from "~/hooks/useQuery";
 import useStores from "~/hooks/useStores";
@@ -33,11 +34,14 @@ import useUserLocale from "~/hooks/useUserLocale";
 import { PAGINATION_SYMBOL } from "~/stores/base/Store";
 import type { PaginationParams, SearchResult } from "~/types";
 import { preventDefault } from "~/utils/events";
+import type Label from "~/models/Label";
+import { labelFilterId, matchLabels } from "~/utils/labels";
 import { searchPath } from "~/utils/routeHelpers";
 import { queryIsInTitle } from "~/utils/searchContext";
 import { decodeURIComponentSafe } from "~/utils/urls";
 import { AddFilterButton } from "./components/AddFilterButton";
 import { DocumentFilter } from "./components/DocumentFilter";
+import { LabelSuggestions } from "./components/LabelSuggestions";
 import RecentSearches from "./components/RecentSearches";
 import SearchInput from "./components/SearchInput";
 import { SortInput } from "./components/SortInput";
@@ -57,6 +61,7 @@ import {
 const RESULTS_MAX_WIDTH = 880;
 const INPUT_ROW_MIN_HEIGHT = 48;
 const TOUCH_TARGET = 44;
+const MAX_LABEL_SUGGESTIONS = 3;
 
 function Search() {
   const { t } = useTranslation();
@@ -87,6 +92,8 @@ function Search() {
   const document = documentId ? documents.get(documentId) : undefined;
 
   const searchFilters = useSearchFilters();
+  const labels = useLabels();
+  const labelsByGroup = labels.byGroup;
   // A filter added from the "More" menu shows while its options are open.
   const [pendingFilterId, setPendingFilterId] = React.useState<string>();
   // A filter stays shown while its custom date range dialog is open.
@@ -149,10 +156,30 @@ function Search() {
     return {
       shownFilters: shown,
       addableFilters: visibleFilters.filter(
-        (filter) => !shown.includes(filter)
+        (filter) =>
+          !shown.includes(filter) &&
+          !(
+            filter.type === "select" &&
+            filter.labelGroup &&
+            !labelsByGroup.get(filter.labelGroup)?.length
+          )
       ),
     };
-  }, [visibleFilters, filterStates, pendingFilterId, rangeFilterId]);
+  }, [
+    visibleFilters,
+    filterStates,
+    pendingFilterId,
+    rangeFilterId,
+    labelsByGroup,
+  ]);
+
+  const suggestedLabels = React.useMemo(
+    () =>
+      matchLabels(labels.orderedData, query)
+        .filter((label) => !filterStates.get(labelFilterId(label.group))?.isSet)
+        .slice(0, MAX_LABEL_SUGGESTIONS),
+    [labels.orderedData, query, filterStates]
+  );
 
   const requestParams = React.useMemo(
     () => ({
@@ -304,6 +331,20 @@ function Search() {
         getFilterParamChanges(filter, values, current)
       ),
     [replaceParams]
+  );
+
+  const handleSelectLabel = React.useCallback(
+    (label: Label) =>
+      history.replace({
+        pathname: searchPath(),
+        search: queryString.stringify({
+          ...queryString.parse(history.location.search),
+          q: undefined,
+          query: undefined,
+          [`${labelFilterId(label.group)}.eq`]: label.id,
+        }),
+      }),
+    [history]
   );
 
   const handleCustomRange = React.useCallback(
@@ -495,6 +536,10 @@ function Search() {
               />
             )}
           </FilterChips>
+          <LabelSuggestions
+            labels={suggestedLabels}
+            onSelect={handleSelectLabel}
+          />
           {sortInput && (
             <ResultsMeta
               as="div"

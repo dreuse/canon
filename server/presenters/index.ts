@@ -33,6 +33,7 @@ import presentTemplate from "./template";
 import presentUser from "./user";
 import presentView from "./view";
 import presentEmoji from "./emoji";
+import presentLabel from "./label";
 import presentAccessRequest from "./accessRequest";
 
 export {
@@ -73,5 +74,6 @@ export {
   presentUser,
   presentView,
   presentEmoji,
+  presentLabel,
   presentAccessRequest,
 };

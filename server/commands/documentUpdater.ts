@@ -1,6 +1,6 @@
 import type { DocumentPreferences, TextEditMode } from "@shared/types";
 import { DocumentConflictError, ValidationError } from "@server/errors";
-import { Document } from "@server/models";
+import { Document, Label } from "@server/models";
 import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import { TextHelper } from "@server/models/helpers/TextHelper";
 import type { APIContext } from "@server/types";
@@ -39,7 +39,12 @@ type Props = {
   verifiedAt?: Date | null;
   /** The reason the document is archived or deleted. */
   deprecatedReason?: string | null;
+  /** Ids of the labels set directly on the document */
+  labelIds?: string[];
 };
+
+/** Fields that do not count as an edit of the document when saved alone. */
+const NON_EDIT_FIELDS = ["labelIds", "editorVersion"];
 
 /**
  * This command updates document properties. To update collaborative text state
@@ -68,11 +73,16 @@ export default async function documentUpdater(
     collectionId,
     deprecatedReason,
     verifiedAt,
+    labelIds,
   }: Props
 ): Promise<Document> {
   const { user } = ctx.state.auth;
   const { transaction } = ctx.state;
   const cId = collectionId || document.collectionId;
+
+  if (labelIds) {
+    await Label.verifyIds(user.teamId, labelIds, transaction);
+  }
 
   document.fill({
     title: title?.trim(),
@@ -82,6 +92,7 @@ export default async function documentUpdater(
     templateId: templateId || undefined,
     fullWidth,
     insightsEnabled,
+    labelIds,
   });
   if (verifiedAt !== undefined) {
     document.verifiedAt = verifiedAt;
@@ -148,6 +159,12 @@ export default async function documentUpdater(
       document.collectionId = cId;
     }
     await document.publish(ctx, { collectionId: cId });
+  } else if (
+    changed &&
+    changed.includes("labelIds") &&
+    changed.every((field) => NON_EDIT_FIELDS.includes(field))
+  ) {
+    await document.saveWithCtx(ctx, { silent: true });
   } else if (changed) {
     document.lastModifiedById = user.id;
     document.updatedBy = user;

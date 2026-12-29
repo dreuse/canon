@@ -35,6 +35,7 @@ const LIST_ROUTES = [
   "users",
   "groups",
   "emojis",
+  "labels",
   "shares",
   "api-keys",
   "webhooks",

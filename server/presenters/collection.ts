@@ -61,6 +61,7 @@ export default async function presentCollection(
 
   if (!options.isPublic) {
     res.index = collection.index;
+    res.labelIds = collection.labelIds ?? [];
     res.sharing = collection.sharing;
     res.commenting = collection.commenting;
     res.reviewIntervalDays = collection.reviewIntervalDays;

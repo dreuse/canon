@@ -12,6 +12,7 @@ import {
   SortFilter,
 } from "@shared/types";
 import { DeprecationValidation, DocumentValidation } from "@shared/validations";
+import { LabelIdsSchema } from "@server/routes/api/labels/schema";
 import { BaseSchema } from "@server/routes/api/schema";
 import { zodIconType, zodIdType, zodShareIdType } from "@server/utils/zod";
 import { ValidateColor } from "@server/validation";
@@ -44,6 +45,8 @@ const documentsDeletedFilter = createFilterSchema({
 const documentSearchFilter = createFilterSchema({
   ...documentFilterFields,
   documentId: { kind: "uuid", operators: ["eq", "in"] },
+  /** Also matches labels inherited from the collection or a parent. */
+  labelId: { kind: "uuid", operators: ["eq", "in"] },
 } as const);
 
 const DocumentsSortParamsSchema = z.object({
@@ -452,6 +455,9 @@ export const DocumentsUpdateSchema = BaseSchema.extend({
     apiVersion: z.number().optional(),
 
     verifiedAt: z.coerce.date().nullish(),
+
+    /** Ids of the labels set directly on the doc, replacing the current ones */
+    labelIds: LabelIdsSchema.optional(),
   }),
 })
   .refine(

@@ -20,17 +20,20 @@ import {
   scalarMatchesKind,
   statusToFilter,
 } from "@shared/helpers/FilterHelper";
-import { StatusFilter } from "@shared/types";
+import { LabelGroup, StatusFilter } from "@shared/types";
 import {
   dateRangeToReadable,
   isISODate,
   parseISODate,
 } from "@shared/utils/date";
 import type { locales } from "@shared/utils/date";
+import { labelGroups } from "~/hooks/useLabelGroups";
 import type Document from "~/models/Document";
+import { labelFilterId } from "~/utils/labels";
 import { isTruthyQueryValue } from "~/utils/urls";
 import type { FilterOptionSource } from "./filterOptions";
 import {
+  createLabelOptionsHook,
   useCollectionOptions,
   useRelativeDateOptions,
   useStatusOptions,
@@ -94,6 +97,8 @@ export interface SelectSearchFilter extends BaseSearchFilter {
   useOptions: () => FilterOptionSource;
   /** A URL parameter from before the current format, still read. */
   legacy?: LegacyParam;
+  /** The kind of label that the filter is for, if it is for labels. */
+  labelGroup?: LabelGroup;
   /** Builds the API expression, defaults to one condition per operator. */
   toFilter?: (conditions: FilterConditions) => Filter | undefined;
 }
@@ -178,6 +183,19 @@ export function createSearchFilters(t: TFunction): SearchFilter[] {
       toFilter: (conditions) =>
         statusesToFilter([...(conditions.eq ?? []), ...(conditions.in ?? [])]),
     },
+    ...labelGroups(t).map(
+      ({ group, name, icon: GroupIcon }): SelectSearchFilter => ({
+        type: "select",
+        id: labelFilterId(group),
+        label: name,
+        icon: <GroupIcon size={24} />,
+        ...matchSelection,
+        operators: ["eq", "in"],
+        labelGroup: group,
+        useOptions: LABEL_OPTIONS[group],
+        toFilter: (conditions) => conditionsToFilter("labelId", conditions),
+      })
+    ),
     {
       type: "select",
       id: "updatedAt",
@@ -501,6 +519,13 @@ export function parseKey(
     ? { field: key.slice(0, dot), operator: operator.data }
     : undefined;
 }
+
+const LABEL_OPTIONS = {
+  [LabelGroup.Client]: createLabelOptionsHook(LabelGroup.Client),
+  [LabelGroup.Type]: createLabelOptionsHook(LabelGroup.Type),
+  [LabelGroup.Topic]: createLabelOptionsHook(LabelGroup.Topic),
+  [LabelGroup.Audience]: createLabelOptionsHook(LabelGroup.Audience),
+};
 
 const matchSelection = {
   operators: ["eq", "neq", "in", "notIn"],

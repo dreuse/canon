@@ -36,6 +36,7 @@ import User from "~/models/User";
 import type { Properties } from "~/types";
 import { client } from "~/utils/ApiClient";
 import Collection from "./Collection";
+import type Label from "./Label";
 import type Notification from "./Notification";
 import type View from "./View";
 import ArchivableModel from "./base/ArchivableModel";
@@ -214,6 +215,10 @@ export default class Document extends ArchivableModel implements Searchable {
    */
   @observable
   collaboratorIds: string[] | undefined = undefined;
+
+  /** Ids of the labels set directly on this document, not the inherited ones. */
+  @observable
+  labelIds: string[] = [];
 
   @Relation(() => User)
   createdBy: User | undefined;
@@ -399,6 +404,38 @@ export default class Document extends ArchivableModel implements Searchable {
       .filter((m) => m.documentId === this.id)
       .map((m) => m.user)
       .filter(Boolean);
+  }
+
+  /**
+   * Ids of the labels that this document gets from its parents and collection,
+   * each with the title of the nearest one that sets it.
+   */
+  @computed
+  get inheritedLabels(): Map<string, string> {
+    const sources = new Map<string, string>();
+    const add = (labelIds: string[] | undefined, title: string) =>
+      labelIds?.forEach((id) => {
+        if (!sources.has(id)) {
+          sources.set(id, title);
+        }
+      });
+
+    for (const node of (this.pathTo ?? []).slice(0, -1).reverse()) {
+      add(node.labelIds, node.title);
+    }
+    if (this.collection) {
+      add(this.collection.labelIds, this.collection.name);
+    }
+    return sources;
+  }
+
+  /** The labels of this document, own and inherited, in display order. */
+  @computed
+  get effectiveLabels(): Label[] {
+    return this.store.rootStore.labels.resolve([
+      ...this.labelIds,
+      ...this.inheritedLabels.keys(),
+    ]);
   }
 
   @computed
@@ -754,6 +791,7 @@ export default class Document extends ArchivableModel implements Searchable {
       icon: this.icon ?? undefined,
       children: this.childDocuments.map((doc) => doc.asNavigationNode),
       url: this.path,
+      labelIds: this.labelIds,
       isDraft: this.isDraft,
     };
   }

@@ -64,6 +64,10 @@ export default class Collection extends ParanoidModel {
   @observable
   permission?: CollectionPermission = undefined;
 
+  /** Ids of the labels that every document in this collection inherits. */
+  @observable
+  labelIds: string[] = [];
+
   /** The user that owns this collection, if it is a personal collection. */
   @observable
   ownerId: string | null;
@@ -306,7 +310,8 @@ export default class Collection extends ParanoidModel {
    */
   @action
   updateDocument(
-    document: Pick<Document, "id" | "title" | "path" | "color" | "icon">
+    document: Pick<Document, "id" | "title" | "path" | "color" | "icon"> &
+      Partial<Pick<Document, "labelIds">>
   ) {
     if (!this.documents) {
       return;
@@ -319,6 +324,7 @@ export default class Collection extends ParanoidModel {
           node.icon = document.icon ?? undefined;
           node.title = document.title;
           node.url = document.path;
+          node.labelIds = document.labelIds ?? node.labelIds;
         } else {
           travelNodes(node.children);
         }

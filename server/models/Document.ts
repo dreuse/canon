@@ -461,6 +461,11 @@ class Document extends ArchivableModel<
   @Column(DataType.ARRAY(DataType.UUID))
   collaboratorIds: string[];
 
+  /** Ids of the labels set directly on this document, not the inherited ones. */
+  @Default([])
+  @Column(DataType.ARRAY(DataType.UUID))
+  labelIds: string[];
+
   // getters
 
   /**
@@ -523,7 +528,8 @@ class Document extends ArchivableModel<
       !(
         model.changed("title") ||
         model.changed("icon") ||
-        model.changed("color")
+        model.changed("color") ||
+        model.changed("labelIds")
       ) ||
       !model.collectionId
     ) {
@@ -1625,6 +1631,7 @@ class Document extends ArchivableModel<
             "urlId",
             "icon",
             "color",
+            "labelIds",
             "parentDocumentId",
           ],
           where: {
@@ -1677,6 +1684,7 @@ class Document extends ArchivableModel<
     url: this.url,
     icon: isNil(this.icon) ? undefined : this.icon,
     color: isNil(this.color) ? undefined : this.color,
+    labelIds: this.labelIds?.length ? this.labelIds : undefined,
     children,
   });
 

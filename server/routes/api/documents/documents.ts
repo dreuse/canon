@@ -1258,6 +1258,10 @@ router.post(
         throw InvalidRequestError("Child documents cannot be searched");
       }
 
+      if (filter && hasFieldInFilter(filter, "labelId")) {
+        throw InvalidRequestError("Labels cannot be used to search a share");
+      }
+
       teamId = share.teamId;
       const team = share.team;
       invariant(team, "Share must belong to a team");

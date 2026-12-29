@@ -124,6 +124,7 @@ async function presentDocument(
     res.verifiedAt = document.verifiedAt;
     res.verifiedById = document.verifiedById;
     res.collaboratorIds = document.collaboratorIds ?? [];
+    res.labelIds = document.labelIds ?? [];
     res.templateId = document.templateId;
     res.insightsEnabled = document.insightsEnabled;
     res.popularityScore = document.popularityScore;
