@@ -174,7 +174,9 @@ import {
 import * as React from "react";
 import styled from "styled-components";
 import DotIcon from "../components/DotIcon";
+import { words } from "es-toolkit";
 import LetterIcon from "../components/LetterIcon";
+import { wordPrefixSearch } from "./wordPrefixSearch";
 
 type IconMapping = {
   component: React.ComponentType<FAProps>;
@@ -230,17 +232,11 @@ export class IconLibrary {
    * @returns The icon results.
    */
   public static findIcons(query: string) {
-    return Object.keys(this.mapping)
-      .map((key) => {
-        const icon = this.mapping[key];
-        const keywords = `${icon.keywords ?? ""} ${key}`;
-
-        if (keywords.includes(query.toLocaleLowerCase())) {
-          return key;
-        }
-        return undefined;
-      })
-      .filter((icon: string | undefined): icon is string => !!icon);
+    return wordPrefixSearch(Object.keys(this.mapping), query, (key) => [
+      key.toLowerCase(),
+      ...words(key).map((word) => word.toLowerCase()),
+      ...(this.mapping[key].keywords?.split(" ") ?? []),
+    ]);
   }
 
   /**

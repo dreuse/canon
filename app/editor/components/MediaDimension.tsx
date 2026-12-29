@@ -1,13 +1,32 @@
 import type { NodeSelection } from "prosemirror-state";
-import { useCallback, useEffect, useRef, useState } from "react";
+import * as Toolbar from "@radix-ui/react-toolbar";
+import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
+import { clamp } from "es-toolkit";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import styled from "styled-components";
 import Flex from "@shared/components/Flex";
 import Text from "@shared/components/Text";
+import { embedDefaultHeight } from "@shared/editor/components/Embed";
 import { contentWidth } from "@shared/editor/lib/contentWidth";
-import { resolvePDFDimensions } from "@shared/editor/lib/pdf";
+import { isAspectRatioLocked } from "@shared/editor/queries/isAspectRatioLocked";
+import {
+  pdfNaturalHeight,
+  pdfNaturalWidth,
+  resolvePDFDimensions,
+} from "@shared/editor/lib/pdf";
+import { EditorStyleHelper } from "@shared/editor/styles/EditorStyleHelper";
 import { extraArea } from "@shared/styles";
 import Input, { NativeInput, Outline } from "~/components/Input";
 import { useEditor } from "./EditorContext";
+import { AspectRatioLockButton } from "./AspectRatioLockButton";
+import Tooltip from "./Tooltip";
 import { useTranslation } from "react-i18next";
 
 type Dimension = {
@@ -16,15 +35,26 @@ type Dimension = {
   changed: "width" | "height" | "none";
 };
 
-export function MediaDimension() {
+interface DimensionError {
+  type: "width" | "height";
+  min: number;
+  max: number;
+}
+
+interface Props {
+  /** Tooltip shown when the dimension inputs are hovered. */
+  tooltip?: string;
+}
+
+/**
+ * Toolbar inputs to change the width and height of the selected media node.
+ *
+ * @param props - the component props.
+ * @returns the dimension inputs.
+ */
+export function MediaDimension({ tooltip }: Props) {
   const isDraggingRef = useRef(false);
-  const boundsRef = useRef<
-    | {
-        width: { min: number; max: number };
-        height: { min: number; max: number };
-      }
-    | undefined
-  >(undefined);
+  const isSteppingRef = useRef(false);
   const { t } = useTranslation();
   const { view, commands } = useEditor();
   const { state } = view;
@@ -35,32 +65,86 @@ export function MediaDimension() {
   const nodeType = node.type.name;
   const nodeWidth = node.attrs.width as number | null | undefined;
   const nodeHeight = node.attrs.height as number | null | undefined;
+  const [maxWidth] = useState(() => contentWidth(view.dom));
+
+  // Embeds without a stored size fill the editor width at their default height.
   const { width, height } =
     nodeType === "attachment"
       ? resolvePDFDimensions(nodeWidth, nodeHeight)
-      : { width: nodeWidth ?? 0, height: nodeHeight ?? 0 };
+      : nodeType === "embed"
+        ? {
+            width: nodeWidth || maxWidth,
+            height: nodeHeight ?? embedDefaultHeight,
+          }
+        : { width: nodeWidth ?? 0, height: nodeHeight ?? 0 };
+
+  // Only PDFs and embeds can be unlocked, images and videos keep their natural aspect ratio.
+  const canUnlock = nodeType === "attachment" || nodeType === "embed";
+  const isLocked = !canUnlock || isAspectRatioLocked(node);
+
+  // Full-width images store their natural width, so the editor width gives their
+  // aspect ratio. PDFs and embeds always store dimensions with a matching ratio.
+  const ratioWidth = canUnlock ? width : Math.min(width, maxWidth);
 
   const [localDimension, setLocalDimension] = useState<Dimension>(() => ({
     width: width ? String(width) : "",
     height: height ? String(height) : "",
     changed: "none",
   }));
-  const [error, setError] = useState<{ width: boolean; height: boolean }>({
-    width: false,
-    height: false,
-  });
+  const [error, setError] = useState<DimensionError>();
+  const [isTooltipOpen, setTooltipOpen] = useState(false);
+  const hintId = useId();
 
-  if (!boundsRef.current) {
-    const maxWidth = contentWidth(view.dom);
-    const constrainedWidth = Math.min(width, maxWidth); // Ensure media width does not exceed the max width of the editor.
-    const aspectRatio = height / constrainedWidth;
+  // Read when needed, as the media may load after the toolbar is shown.
+  const getSize = useCallback(() => {
+    if (width && height) {
+      return { width: ratioWidth, height };
+    }
 
-    const maxHeight = Math.round(maxWidth * aspectRatio);
-    boundsRef.current = {
-      width: { min: 50, max: maxWidth },
-      height: { min: 50, max: maxHeight },
+    // Media without a complete stored size keeps the ratio of the loaded file.
+    const element = view.nodeDOM(selection.from);
+    const media =
+      element instanceof HTMLElement
+        ? element.querySelector<HTMLImageElement | HTMLVideoElement>(
+            `img.${EditorStyleHelper.imageHandle}, video`
+          )
+        : null;
+    const [naturalWidth, naturalHeight] =
+      media instanceof HTMLVideoElement
+        ? [media.videoWidth, media.videoHeight]
+        : [media?.naturalWidth, media?.naturalHeight];
+
+    if (!naturalWidth || !naturalHeight) {
+      return undefined;
+    }
+
+    const renderedWidth = Math.min(width || naturalWidth, maxWidth);
+    return {
+      width: renderedWidth,
+      height: renderedWidth * (naturalHeight / naturalWidth),
     };
-  }
+  }, [view, selection.from, width, height, ratioWidth, maxWidth]);
+
+  const getBounds = useCallback(
+    (type: "width" | "height") => {
+      const max = Math.floor(maxWidth);
+      if (type === "width") {
+        return { min: 50, max };
+      }
+
+      // Unlocked height does not change the width, so limit it to a full-width page.
+      const size = (isLocked && getSize()) || {
+        width: pdfNaturalWidth,
+        height: pdfNaturalHeight,
+      };
+
+      // Round down, so that the width for the largest height is also in range.
+      const maxHeight = Math.floor((max * size.height) / size.width);
+
+      return { min: Math.min(50, maxHeight), max: maxHeight };
+    },
+    [getSize, maxWidth, isLocked]
+  );
 
   const reset = useCallback(() => {
     setLocalDimension({
@@ -68,18 +152,23 @@ export function MediaDimension() {
       height: height ? String(height) : "",
       changed: "none",
     });
-    setError({ width: false, height: false });
+    setError(undefined);
   }, [width, height]);
 
-  const isOutsideBounds = useCallback(
-    (type: "width" | "height", value: number) => {
-      const bounds = boundsRef.current;
-      if (!bounds) {
-        return false;
+  const getError = useCallback(
+    ({ changed, ...dimension }: Dimension): DimensionError | undefined => {
+      if (changed === "none") {
+        return undefined;
       }
-      return value < bounds[type].min || value > bounds[type].max;
+
+      const value = Number(dimension[changed]);
+      const stored = changed === "width" ? width : height;
+      const { min, max } = getBounds(changed);
+      return value && value !== stored && (value < min || value > max)
+        ? { type: changed, min, max }
+        : undefined;
     },
-    []
+    [getBounds, width, height]
   );
 
   const handleChange = useCallback(
@@ -91,12 +180,7 @@ export function MediaDimension() {
         return;
       }
 
-      setError((prev) => {
-        if (!prev.width && !prev.height) {
-          return prev;
-        }
-        return { width: false, height: false };
-      });
+      setError(undefined);
 
       setLocalDimension((prev) => {
         if (type === "width") {
@@ -116,92 +200,147 @@ export function MediaDimension() {
     []
   );
 
-  const handleBlur = useCallback(() => {
-    const localWidthAsNumber = localDimension.width
-        ? parseInt(localDimension.width, 10)
-        : undefined,
-      localHeightAsNumber = localDimension.height
-        ? parseInt(localDimension.height, 10)
-        : undefined;
+  const commit = useCallback(
+    (dimension: Dimension) => {
+      const localWidth = Number(dimension.width);
+      const localHeight = Number(dimension.height);
+      const isWidth = dimension.changed === "width";
 
-    const isUnchanged =
-      !localWidthAsNumber ||
-      !localHeightAsNumber ||
-      (localWidthAsNumber === width && localHeightAsNumber === height);
+      const isUnchanged =
+        dimension.changed === "none" ||
+        !Number(dimension[dimension.changed]) ||
+        (localWidth === width && localHeight === height);
+      const size = getSize();
 
-    const isError =
-      error.width ||
-      error.height ||
-      (localDimension.changed === "width" &&
-        localWidthAsNumber &&
-        isOutsideBounds("width", localWidthAsNumber)); // check width bounds here since 'onChange' error checker is debounced.
-
-    if (isUnchanged || isError || !boundsRef.current) {
-      reset();
-      return;
-    }
-
-    const maxWidth = boundsRef.current.width.max;
-    // For images resized to the full width of the editor, natural width will be shown in the toolbar.
-    // So, we constrain it here for computing aspect ratio.
-    const constrainedWidth = Math.min(width, maxWidth);
-
-    const aspectRatio =
-      localDimension.changed === "width"
-        ? height / constrainedWidth
-        : constrainedWidth / height;
-
-    const finalWidth =
-      localDimension.changed === "width"
-        ? localWidthAsNumber
-        : Math.round(aspectRatio * localHeightAsNumber);
-    const finalHeight =
-      localDimension.changed === "height"
-        ? localHeightAsNumber
-        : Math.round(aspectRatio * localWidthAsNumber);
-
-    if (nodeType === "image") {
-      commands["resizeImage"]({
-        width: finalWidth,
-        height: finalHeight,
-      });
-    } else if (nodeType === "attachment") {
-      commands["resizeAttachment"]({
-        width: finalWidth,
-        height: finalHeight,
-      });
-    } else if (nodeType === "video") {
-      commands["resizeVideo"]({
-        width: finalWidth,
-        height: finalHeight,
-      });
-    }
-  }, [
-    commands,
-    width,
-    height,
-    localDimension,
-    nodeType,
-    error,
-    reset,
-    isOutsideBounds,
-  ]);
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") {
-        handleBlur();
-      } else if (e.key === "Escape") {
+      // Check bounds here since the 'onChange' error checker is debounced.
+      if (isUnchanged || !size || getError(dimension)) {
         reset();
+        return;
+      }
+
+      const isIndependent = canUnlock && !isLocked;
+      const finalWidth =
+        isIndependent || isWidth
+          ? localWidth
+          : Math.round((size.width / size.height) * localHeight);
+      const finalHeight =
+        isIndependent || !isWidth
+          ? localHeight
+          : Math.round((size.height / size.width) * localWidth);
+
+      if (nodeType === "image") {
+        commands["resizeImage"]({
+          width: finalWidth,
+          height: finalHeight,
+        });
+      } else if (nodeType === "attachment") {
+        commands["resizeAttachment"]({
+          width: finalWidth,
+          height: finalHeight,
+        });
+      } else if (nodeType === "video") {
+        commands["resizeVideo"]({
+          width: finalWidth,
+          height: finalHeight,
+        });
+      } else if (nodeType === "embed") {
+        commands["resizeEmbed"]({
+          width: finalWidth,
+          height: finalHeight,
+        });
       }
     },
-    [handleBlur, reset]
+    [
+      commands,
+      width,
+      height,
+      nodeType,
+      reset,
+      getSize,
+      getError,
+      canUnlock,
+      isLocked,
+    ]
+  );
+
+  const handleBlur = useCallback(
+    ({ nativeEvent }: React.SyntheticEvent) => {
+      if (isSteppingRef.current) {
+        return;
+      }
+      commit(localDimension);
+
+      // Editor commands focus the editor, so return focus to where it was moving.
+      const target =
+        nativeEvent instanceof FocusEvent ? nativeEvent.relatedTarget : null;
+      if (target instanceof HTMLElement) {
+        target.focus();
+      }
+
+      // The other input shows its new value on the next render, which loses the
+      // selection that the browser makes on Tab.
+      if (target instanceof HTMLInputElement) {
+        requestAnimationFrame(() => target.select());
+      }
+    },
+    [commit, localDimension]
+  );
+
+  const handleToggleLock = useCallback(() => {
+    commands[
+      nodeType === "embed"
+        ? "toggleEmbedAspectRatioLock"
+        : "toggleAttachmentAspectRatioLock"
+    ]();
+    setError(undefined);
+  }, [commands, nodeType]);
+
+  const handleKeyDown = useCallback(
+    (type: "width" | "height") =>
+      (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === "Enter") {
+          const rangeError = getError(localDimension);
+          if (rangeError) {
+            setError(rangeError);
+            return;
+          }
+          commit(localDimension);
+        } else if (e.key === "Escape") {
+          reset();
+        } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+
+          // Shift steps by 10, like number inputs in design tools.
+          const step = (e.shiftKey ? 10 : 1) * (e.key === "ArrowUp" ? 1 : -1);
+          const current =
+            parseInt(localDimension[type], 10) ||
+            Math.round(getSize()?.[type] ?? 0);
+          const { min, max } = getBounds(type);
+          const next = clamp(current + step, min, max);
+          const dimension: Dimension = {
+            ...localDimension,
+            [type]: String(next),
+            changed: type,
+          };
+
+          setError(undefined);
+          setLocalDimension(dimension);
+
+          // Editor commands focus the editor, so return focus to keep stepping.
+          const input = e.currentTarget;
+          isSteppingRef.current = true;
+          commit(dimension);
+          input.focus();
+          isSteppingRef.current = false;
+        }
+      },
+    [reset, commit, localDimension, getSize, getBounds, getError]
   );
 
   // Sync dimension changes from outside, without clobbering in-progress edits
   // to the inputs (which also change `localDimension`).
   const prevSizeRef = useRef({ width, height });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prev = prevSizeRef.current;
     prevSizeRef.current = { width, height };
 
@@ -233,7 +372,7 @@ export function MediaDimension() {
 
       const dimensions =
         nodeType === "attachment"
-          ? resolvePDFDimensions(newWidth)
+          ? resolvePDFDimensions(newWidth, newHeight)
           : { width: newWidth, height: newHeight };
 
       setLocalDimension({
@@ -252,51 +391,80 @@ export function MediaDimension() {
   // Debounce validation so errors are not shown while typing.
   useEffect(() => {
     const timeout = setTimeout(() => {
-      const isWidthError = localDimension.width
-        ? Number(localDimension.width) !== width &&
-          isOutsideBounds("width", Number(localDimension.width))
-        : false;
-      const isHeightError = localDimension.height
-        ? Number(localDimension.height) !== height &&
-          isOutsideBounds("height", Number(localDimension.height))
-        : false;
-
-      if (isWidthError || isHeightError) {
-        setError({
-          width: isWidthError,
-          height: isHeightError,
-        });
+      const rangeError = getError(localDimension);
+      if (rangeError) {
+        setError(rangeError);
       }
     }, 200);
 
     return () => clearTimeout(timeout);
-  }, [width, height, localDimension, isOutsideBounds]);
+  }, [localDimension, getError]);
+
+  const hint = error
+    ? error.type === "width"
+      ? t("Width must be between {{ min }} and {{ max }} pixels", error)
+      : isLocked
+        ? t(
+            "Height must be between {{ min }} and {{ max }} pixels to keep the aspect ratio",
+            error
+          )
+        : t("Height must be between {{ min }} and {{ max }} pixels", error)
+    : undefined;
 
   return (
     <StyledFlex align="center">
-      <StyledInput
-        label={t("Image width")}
-        labelHidden
-        placeholder={t("Width")}
-        value={localDimension.width}
-        onChange={handleChange("width")}
-        onBlur={handleBlur}
-        onKeyDown={handleKeyDown}
-        $error={error.width}
-      />
-      <Text size="xsmall" type="tertiary">
-        ×
-      </Text>
-      <StyledInput
-        label={t("Image height")}
-        labelHidden
-        placeholder={t("Height")}
-        value={localDimension.height}
-        onChange={handleChange("height")}
-        onBlur={handleBlur}
-        onKeyDown={handleKeyDown}
-        $error={error.height}
-      />
+      <Tooltip
+        content={hint ?? tooltip}
+        open={!!hint || isTooltipOpen}
+        onOpenChange={setTooltipOpen}
+      >
+        <Flex align="center">
+          <StyledInput
+            label={t("Image width")}
+            labelHidden
+            placeholder={t("Width")}
+            value={localDimension.width}
+            onChange={handleChange("width")}
+            onBlur={handleBlur}
+            onKeyDown={handleKeyDown("width")}
+            aria-invalid={error?.type === "width"}
+            aria-describedby={error?.type === "width" ? hintId : undefined}
+            $error={error?.type === "width"}
+          />
+          <Text size="xsmall" type="tertiary">
+            ×
+          </Text>
+          <StyledInput
+            label={t("Image height")}
+            labelHidden
+            placeholder={t("Height")}
+            value={localDimension.height}
+            onChange={handleChange("height")}
+            onBlur={handleBlur}
+            onKeyDown={handleKeyDown("height")}
+            aria-invalid={error?.type === "height"}
+            aria-describedby={error?.type === "height" ? hintId : undefined}
+            $error={error?.type === "height"}
+          />
+        </Flex>
+      </Tooltip>
+      <VisuallyHidden.Root id={hintId} role="alert">
+        {hint}
+      </VisuallyHidden.Root>
+      {canUnlock && (
+        <Tooltip
+          content={
+            isLocked ? t("Aspect ratio locked") : t("Aspect ratio unlocked")
+          }
+        >
+          <Toolbar.Button asChild>
+            <AspectRatioLockButton
+              isLocked={isLocked}
+              onClick={handleToggleLock}
+            />
+          </Toolbar.Button>
+        </Tooltip>
+      )}
     </StyledFlex>
   );
 }

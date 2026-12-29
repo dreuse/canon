@@ -125,6 +125,9 @@ export class UploadPlugin extends Plugin {
                     ],
                     options
                   );
+                })
+                .catch(() => {
+                  // The remote image is unreachable or blocks cross-origin requests.
                 });
             }
 

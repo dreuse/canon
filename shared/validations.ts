@@ -66,6 +66,9 @@ export const CollectionValidation = {
 export const CommentValidation = {
   /** The maximum length of a comment */
   maxLength: 10_000,
+
+  /** The maximum number of images in a comment */
+  maxImages: 10,
 };
 
 export const DeprecationValidation = {
@@ -88,6 +91,9 @@ export const DocumentValidation = {
 
   /** The maximum length of the document text content */
   maxLength: 1500 * 1024,
+
+  /** The maximum length of a search query */
+  maxSearchQueryLength: 1000,
 };
 
 export const GroupValidation = {

@@ -235,7 +235,10 @@ export function exportTable({
         )
         .join("\n");
 
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      // UTF-8 BOM lets Excel detect the encoding when the file is opened directly.
+      const blob = new Blob(["\uFEFF", csv], {
+        type: "text/csv;charset=utf-8;",
+      });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -545,7 +548,7 @@ export function sortTable({
  * @returns The command
  */
 export function addRowBefore({ index }: { index?: number }): Command {
-  return (state, dispatch) => {
+  return (state, dispatch, view) => {
     if (!isInTable(state)) {
       return false;
     }
@@ -569,7 +572,7 @@ export function addRowBefore({ index }: { index?: number }): Command {
         !!d?.(addRowWithAlignment(s.tr, rect, position, copyFromRow, s)),
       headerSpecialCase ? toggleHeader("row") : undefined,
       setCursorInCell(rect.tableStart, position, 0)
-    )(state, dispatch);
+    )(state, dispatch, view);
 
     return true;
   };
@@ -685,7 +688,7 @@ export function deleteColSelection(): Command {
  * @returns The command
  */
 export function addColumnBefore({ index }: { index?: number }): Command {
-  return (state, dispatch) => {
+  return (state, dispatch, view) => {
     if (!isInTable(state)) {
       return false;
     }
@@ -703,7 +706,7 @@ export function addColumnBefore({ index }: { index?: number }): Command {
       (s, d) => !!d?.(addColumn(s.tr, rect, position)),
       headerSpecialCase ? toggleHeader("column") : undefined,
       setCursorInCell(rect.tableStart, 0, position)
-    )(state, dispatch);
+    )(state, dispatch, view);
 
     return true;
   };
@@ -717,7 +720,7 @@ export function addColumnBefore({ index }: { index?: number }): Command {
  * @returns The command
  */
 export function addRowAfter({ index }: { index?: number }): Command {
-  return (state, dispatch) => {
+  return (state, dispatch, view) => {
     if (!isInTable(state)) {
       return false;
     }
@@ -732,7 +735,7 @@ export function addRowAfter({ index }: { index?: number }): Command {
       (s, d) =>
         !!d?.(addRowWithAlignment(s.tr, rect, position, copyFromRow, s)),
       setCursorInCell(rect.tableStart, position, 0)
-    )(state, dispatch);
+    )(state, dispatch, view);
 
     return true;
   };
@@ -746,7 +749,7 @@ export function addRowAfter({ index }: { index?: number }): Command {
  * @returns The command
  */
 export function addColumnAfter({ index }: { index?: number }): Command {
-  return (state, dispatch) => {
+  return (state, dispatch, view) => {
     if (!isInTable(state)) {
       return false;
     }
@@ -757,7 +760,7 @@ export function addColumnAfter({ index }: { index?: number }): Command {
     chainTransactions(
       (s, d) => !!d?.(addColumn(s.tr, rect, position)),
       setCursorInCell(rect.tableStart, 0, position)
-    )(state, dispatch);
+    )(state, dispatch, view);
 
     return true;
   };
@@ -1224,7 +1227,7 @@ function addRowWithAlignment(
  * @returns The command
  */
 export function mergeCellsAndCollapse(): Command {
-  return (state, dispatch) => {
+  return (state, dispatch, view) => {
     if (!canMergeCells(state)) {
       return false;
     }
@@ -1232,7 +1235,7 @@ export function mergeCellsAndCollapse(): Command {
       clearDuplicateCells(),
       mergeCells,
       collapseSelection()
-    )(state, dispatch);
+    )(state, dispatch, view);
   };
 }
 
